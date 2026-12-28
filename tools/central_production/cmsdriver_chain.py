@@ -123,6 +123,25 @@ def _step_parts(step: Dict[str, Any]) -> List[str]:
     return [p.split(":")[0] for p in str(_merged_flags(step).get("step") or "").split(",")]
 
 
+def _drop_premix(flags: Dict[str, Any]) -> Dict[str, Any]:
+    """`flags` without premixed pileup (see _trim_chain), with --pileup NoPileUp."""
+    flags = dict(flags)
+    flags["step"] = ",".join(p for p in str(flags.get("step") or "").split(",")
+                             if p != "DATAMIX")
+    flags.pop("datamix", None)
+    flags.pop("pileup_input", None)
+    mods = [m for m in str(flags.get("procModifiers") or "").split(",")
+            if m and m != "premix_stage2"]
+    if mods:
+        flags["procModifiers"] = ",".join(mods)
+    else:
+        flags.pop("procModifiers", None)
+    if str(flags.get("eventcontent", "")).upper() == "PREMIXRAW":
+        flags["eventcontent"] = "RAWSIM"
+    flags["pileup"] = "NoPileUp"
+    return flags
+
+
 def _trim_chain(steps: List[Dict[str, Any]], final_tier: str = "NANOAOD",
                 pileup: str = "premix") -> Tuple[List[Dict[str, Any]], List[str]]:
     """
@@ -144,6 +163,17 @@ def _trim_chain(steps: List[Dict[str, Any]], final_tier: str = "NANOAOD",
       - the premix-only PREMIXRAW event content becomes RAWSIM.
     Faster and needs no grid proxy, but not comparable to data in anything
     pileup affects (isolation, jet energies, vertex counts).
+
+    The same holds for FastSim (--fast), whose first step runs from the
+    generator to RECO with DATAMIX in it: McM's own no-pileup FastSim request
+    (SUS-Run3Summer22FSDR-00007) has --pileup NoPileUp, no DATAMIX, no
+    premix_stage2 and no --pileup_input. It keeps --datamix PreMix, which
+    ConfigBuilder reads only when DATAMIX is a step (CMSSW_12_4_16,
+    ConfigBuilder.py:984), so dropping it changes nothing.
+
+    GEN cuts the first step down to its generator part. A FastSim first step
+    carries the premix flags of its DIGI part; they go too, as above, or
+    --pileup_input would be read as classic-mixing input.
     """
     warnings: List[str] = []
     if not steps:
@@ -154,6 +184,8 @@ def _trim_chain(steps: List[Dict[str, Any]], final_tier: str = "NANOAOD",
         flags["step"] = "LHE,GEN" if lhe else "GEN"
         flags["eventcontent"] = "RAWSIM,LHE" if lhe else "RAWSIM"
         flags["datatier"] = "GEN,LHE" if lhe else "GEN"
+        if "DATAMIX" in _step_parts(steps[0]) or flags.get("pileup_input"):
+            flags = _drop_premix(flags)
         return [_with_flags(steps[0], flags)], warnings
     want = _TIER_STEP[final_tier]
     end = next((i for i, st in enumerate(steps) if want in _step_parts(st)), None)
@@ -165,20 +197,8 @@ def _trim_chain(steps: List[Dict[str, Any]], final_tier: str = "NANOAOD",
     removed = False
     for st in steps[:end + 1]:
         if pileup == "none" and "DIGI" in _step_parts(st):
-            flags = _merged_flags(st)
-            before = dict(flags)
-            flags["step"] = ",".join(p for p in str(flags["step"]).split(",") if p != "DATAMIX")
-            flags.pop("datamix", None)
-            flags.pop("pileup_input", None)
-            mods = [m for m in str(flags.get("procModifiers") or "").split(",")
-                    if m and m != "premix_stage2"]
-            if mods:
-                flags["procModifiers"] = ",".join(mods)
-            else:
-                flags.pop("procModifiers", None)
-            if str(flags.get("eventcontent", "")).upper() == "PREMIXRAW":
-                flags["eventcontent"] = "RAWSIM"
-            flags["pileup"] = "NoPileUp"
+            before = _merged_flags(st)
+            flags = _drop_premix(before)
             removed = removed or any(before.get(k) != flags.get(k)
                                      for k in ("step", "pileup_input", "pileup"))
             st = _with_flags(st, flags)
@@ -696,7 +716,8 @@ class CMSDriverChainTool(BaseTool):
         default="NANOAOD",
         description="Stop the chain at this tier: GEN (generator only, no "
         "detector simulation: filter efficiency and cross section in minutes), "
-        "GEN-SIM, AOD, MINIAOD or NANOAOD (the whole chain).",
+        "GEN-SIM, AOD, MINIAOD or NANOAOD (the whole chain). A FastSim chain "
+        "has no GEN-SIM: its first step runs from the generator to AODSIM.",
     )
     run: bool = RuntimeField(
         default=False,
@@ -834,6 +855,24 @@ class CMSDriverChainTool(BaseTool):
             return self.format_error(
                 error="Unknown pileup",
                 reason=f"{pileup!r}; 'premix' or 'none'.")
+        fastsim = any(_merged_flags(st).get("fast") is True for st in raw
+                      if isinstance(st, dict))
+        if self.final_tier == "GEN-SIM":
+            # FastSim simulates and reconstructs in one step (McM's FS22
+            # requests: LHE or GEN, SIM, RECOBEFMIX, DIGI, ..., RECO), so no
+            # step writes GEN-SIM: stopping there would keep the whole step and
+            # write AODSIM under a GEN-SIM name.
+            sim = next((st for st in raw if isinstance(st, dict)
+                        and "SIM" in _step_parts(st)), None)
+            if sim is not None and "RECO" in _step_parts(sim):
+                return self.format_error(
+                    error="No GEN-SIM step in this chain",
+                    reason=("its step --step " + str(_merged_flags(sim).get("step"))
+                            + " simulates and reconstructs in one go"
+                            + (" (FastSim)" if fastsim else "")
+                            + ", so there is no GEN-SIM output to stop at."),
+                    context="Nothing was written.",
+                    suggestion="Use final_tier GEN (generator only), AOD, MINIAOD or NANOAOD.")
         chain_sig = _bg_signature(json.dumps(raw, sort_keys=True, default=str))
         raw, trim_warnings = _trim_chain(raw, self.final_tier, pileup)
         if pileup_warning:
@@ -1063,6 +1102,7 @@ class CMSDriverChainTool(BaseTool):
             "container": container,
             "command": command,
             "executed": False,
+            "fastsim": fastsim,
             "n_steps": len(cfgs),
             "release_groups": [
                 {

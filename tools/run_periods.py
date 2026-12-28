@@ -30,14 +30,31 @@ from typing import Dict, Optional
 # "gen" request above with MCMChainTool; both chains of a period start on the
 # same arch (2022 and 2022EE CMSSW_12_4_x, 2023 and 2023BPix CMSSW_13_0_13,
 # 2024 CMSSW_14_0_19). Every Run 3 period starts on EL8.
+#
+# "lhe_fastsim" / "gen_fastsim": the same for FastSim (cmsDriver --fast, era
+# Run3_FastSim). Only 2022 and 2022EE have a FastSim campaign (FS22): DAS
+# lists no Run3Summer23* or later FastSim dataset (queried 2026-12-28). Chosen
+# that day from DAS and McM, all status "done". The FastSim chain is three
+# requests: one step from the generator to AODSIM (LHE or GEN, SIM,
+# RECOBEFMIX, DIGI, DATAMIX, L1, DIGI2RAW, L1Reco, RECO, mixing the FastSim
+# premix library), then MiniAOD and NanoAOD. The "lhe" chain is DY+4 jets
+# (MadGraph MLM, SUS-Run3Summer22[EE]FSwmLHEPremix-00001), first step
+# CMSSW_12_4_16 on el8_amd64_gcc10, the same arch as the full-simulation
+# chain's, so a gridpack built for one runs in the other. The "gen" chain is
+# an SMS stop sample whose fragment runs its gridpack inside Pythia (no
+# ExternalLHEProducer), first step SUS-Run3Summer22[EE]FSGenPremix-0001[32].
 RUN_PERIODS: Dict[str, Dict[str, str]] = {
     "2022": {"campaign": "Run3Summer22",
              "lhe": "TOP-Run3Summer22NanoAODv12-00001",
              "gen": "BPH-Run3Summer22NanoAODv12-00001",
+             "lhe_fastsim": "SUS-Run3Summer22NanoAODv12-00012",
+             "gen_fastsim": "SUS-Run3Summer22NanoAODv12-00054",
              "first_step_scram_arch": "el8_amd64_gcc10"},
     "2022EE": {"campaign": "Run3Summer22EE",
                "lhe": "TOP-Run3Summer22EENanoAODv12-00001",
                "gen": "BPH-Run3Summer22EENanoAODv12-00001",
+               "lhe_fastsim": "SUS-Run3Summer22EENanoAODv12-00016",
+               "gen_fastsim": "SUS-Run3Summer22EENanoAODv12-00055",
                "first_step_scram_arch": "el8_amd64_gcc10"},
     "2023": {"campaign": "Run3Summer23",
              "lhe": "TOP-Run3Summer23NanoAODv12-00001",
@@ -61,6 +78,11 @@ def resolve_run_period(name: str) -> Optional[str]:
         if key in (period.lower(), info["campaign"].lower()):
             return period
     return None
+
+
+def fastsim_periods() -> list:
+    """The run periods with a FastSim campaign, e.g. ['2022', '2022EE']."""
+    return [p for p, i in RUN_PERIODS.items() if "lhe_fastsim" in i]
 
 
 def describe_run_periods() -> str:

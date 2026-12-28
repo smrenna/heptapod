@@ -23,7 +23,7 @@ from orchestral.tools.base.field_utils import RuntimeField, StateField
 
 from tools.remote_exec import run as _run_cmd
 from tools.central_production.premix_files import CMSSET_DEFAULT
-from tools.run_periods import RUN_PERIODS, resolve_run_period  # noqa: F401 (re-exported)
+from tools.run_periods import RUN_PERIODS, fastsim_periods, resolve_run_period  # noqa: F401 (re-exported)
 
 SCHEMA_VERSION = "mcm-chain-1.0"
 
@@ -388,6 +388,14 @@ class MCMChainTool(BaseTool):
         fragment_path: with run_period, the generator fragment the
             production will use (relative to base_directory); the chain type
             is read from it.
+        fastsim: with run_period, walk the period's FastSim chain (cmsDriver
+            --fast, era Run3_FastSim) instead of the full simulation. Only
+            2022 and 2022EE have one (campaign FS22); other periods are
+            refused. Its first step runs from the generator to AODSIM, mixing
+            the FastSim premix library, then MiniAOD and NanoAOD.
+
+    The result says `fastsim`: whether the chain's steps run with --fast,
+    whichever way it was found.
 
     Exactly one of dataset / request_prepid / run_period must be given.
 
@@ -423,6 +431,11 @@ class MCMChainTool(BaseTool):
         default=None,
         description="With run_period: the generator fragment, relative to "
         "base_directory. An ExternalLHEProducer in it means the LHE chain."
+    )
+    fastsim: bool = RuntimeField(
+        default=False,
+        description="With run_period: the period's FastSim chain (cmsDriver "
+        "--fast) instead of full simulation. Only 2022 and 2022EE have one."
     )
     remote_host: Optional[str] = RuntimeField(
         default=None,
@@ -463,6 +476,11 @@ class MCMChainTool(BaseTool):
         if len(given) != 1:
             return error("Provide exactly one of 'dataset', 'request_prepid' or "
                          f"'run_period' (got {given or 'none'}).")
+        if self.fastsim and not self.run_period:
+            return error("fastsim chooses a run_period's chain. With a dataset or "
+                         "request_prepid the chain is that request's, FastSim or "
+                         "not (the result's `fastsim` says which): drop fastsim, or "
+                         "give run_period instead.")
         base = os.path.realpath(self.base_directory)
         if self.output_path is not None:
             out = self._inside(base, self.output_path)
@@ -495,9 +513,16 @@ class MCMChainTool(BaseTool):
                              "gridpack, False for Pythia 8 alone, Sherpa or Herwig) or "
                              "fragment_path to read it from.")
             info = RUN_PERIODS[period]
+            key = ("lhe" if lhe else "gen") + ("_fastsim" if self.fastsim else "")
+            if key not in info:
+                return error(
+                    f"No FastSim campaign for {period} ({info['campaign']}): CMS ran "
+                    f"Run 3 FastSim (FS22) for {' and '.join(fastsim_periods())} "
+                    "only. Use one of those periods, or full simulation "
+                    "(fastsim=False).")
             period_info = {"run_period": period, "campaign": info["campaign"],
-                           "lhe": bool(lhe),
-                           "example_request": info["lhe" if lhe else "gen"]}
+                           "lhe": bool(lhe), "fastsim": bool(self.fastsim),
+                           "example_request": info[key]}
 
         das = ({"remote_host": self.remote_host, "ssh_key": self.ssh_key,
                 "proxy": self.proxy_path}
@@ -539,10 +564,12 @@ class MCMChainTool(BaseTool):
         for prepid, parsed in chain:
             steps.extend(parsed["steps"])
 
+        fast = any((st.get("flags") or {}).get("fast") is True for st in steps)
         result = {
             "status": "ok",
             "schema": SCHEMA_VERSION,
             **period_info,
+            "fastsim": fast,
             "chain_prepids": [prepid for prepid, _ in chain],
             "steps": steps,
         }
@@ -553,6 +580,12 @@ class MCMChainTool(BaseTool):
                     f"{period_info['example_request']}'s chain starts with {first!r}, not the "
                     f"{'LHE' if period_info['lhe'] else 'GEN'} chain RUN_PERIODS says: the "
                     "table needs updating.")
+            if fast != period_info["fastsim"]:
+                warnings.append(
+                    f"{period_info['example_request']}'s chain "
+                    f"{'runs' if fast else 'does not run'} with --fast, but RUN_PERIODS "
+                    f"lists it as {'FastSim' if period_info['fastsim'] else 'full simulation'}: "
+                    "the table needs updating.")
         if warnings:
             result["warnings"] = warnings
         name = self.output_path or os.path.join(

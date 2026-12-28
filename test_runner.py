@@ -501,8 +501,9 @@ def main():
                 REPO_ROOT / "tools" / "central_production" / "test_premix_files.py",
                 REPO_ROOT / "tools" / "central_production" / "test_gen_fragment.py",
                 REPO_ROOT / "tools" / "central_production" / "test_pythia_only_chain.py",
+                REPO_ROOT / "tools" / "central_production" / "test_fastsim_chain.py",
             ],
-            "description": "Central-production McM chain resolution, cmsDriver chain generation, premix file lists, generator fragments and a Pythia-only chain"
+            "description": "Central-production McM chain resolution, cmsDriver chain generation, premix file lists, generator fragments, a Pythia-only chain and a FastSim chain"
         },
         "gridpack": {
             "scripts": [

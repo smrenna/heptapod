@@ -86,6 +86,31 @@ in 12_4_14_patch3, the LHE chain in 12_4_11_patch3). `CMSDriverChainTool`
 refuses a fragment whose type does not match the chain's first step: cmsDriver
 would otherwise fail later, inside the container, without saying why.
 
+**FastSim: `fastsim=True`.** `MCMChainTool(run_period=..., fastsim=True)`
+walks the period's FastSim chain instead (cmsDriver `--fast`, era
+`Run3_FastSim`). CMS ran Run 3 FastSim (campaign tag `FS22`) for **2022 and
+2022EE only**: DAS has no FastSim dataset for 2023 or later, and the tool
+refuses those periods. The chain has three requests, not five:
+
+| Step | `--step` | Release (2022EE) |
+|---|---|---|
+| 1 | `LHE,GEN,SIM,RECOBEFMIX,DIGI,DATAMIX,L1,DIGI2RAW,L1Reco,RECO` (or `GEN,...` without a gridpack) | CMSSW_12_4_16 |
+| 2 | `PAT` (MiniAOD) | CMSSW_13_0_13 |
+| 3 | `NANO` | CMSSW_13_0_13 |
+
+So generation, simulation and reconstruction are one cmsRun, writing AODSIM.
+There is no GEN-SIM file: `CMSDriverChainTool(final_tier="GEN-SIM")` is
+refused for this chain, while `final_tier="GEN"` still works.
+`pileup="none"` removes the same things as for full simulation (DATAMIX,
+`premix_stage2`, the FastSim premix library in `--pileup_input`), which is
+exactly what McM's own no-pileup FastSim request (`SUS-Run3Summer22FSDR-00007`)
+has. The first step runs on el8_amd64_gcc10, as the full-simulation chain's
+does, so the same gridpack serves both. Both results carry `fastsim: true`.
+FastSim is CMS's tool for large signal scans, not a full-simulation
+equivalent: the detector simulation is simplified (parametrised calorimeter
+showers, a simplified tracker material model), so efficiencies and fake
+rates can differ. Say FastSim in what you report.
+
 `MCMChainTool` also writes its result to `chains/<request>.json` and returns
 the path as `chain_file`. Pass that, `CMSDriverChainTool(chain_file=...)`,
 rather than copying the `steps` list: the list runs to hundreds of lines, and a
