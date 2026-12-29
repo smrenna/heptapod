@@ -147,6 +147,19 @@ ls MadGraph5_aMCatNLO/production/13p6TeV/ | grep -i <process>
 cat $(find . -name "*_extramodels.dat") | sort -u        # every published model in use
 ```
 
+A published model is on no disk until a build downloads it, yet the cards
+need its names. Read it first with `FetchCMSModel(archive="<name from
+_extramodels.dat>")` (or `extramodels_card=<path>`): it downloads the same
+file from the same place into `models/` and reports the `import model` name,
+the restriction cards, every external parameter by LHA block with its
+default, and the new particles' MG5 names and PDG ids. Write the cards from
+that, not from the paper: the S1 leptoquark of `LO_LQ_S1_runningPtclWidth` is
+`S1m13` (PDG 9000005), not `S1`; its restrictions only switch on
+third-generation quark couplings (`yRR3x1_0pt5` couples t, not u, to e); and
+its Yukawa defaults are not zero (`yRR1x1 = yLL1x1 = 0.1`), so a coupling the
+customizecards does not set stays on. Keep `_extramodels.dat` and the bare
+name in the proc card: the fetched copy is for reading.
+
 The corpus is also where campaign conventions are *checked* rather than
 recalled — beam energy, tune module, hadronizer class, PDF handling. Details,
 search recipes, and the standing caveat that the corpus records deprecated

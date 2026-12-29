@@ -509,8 +509,9 @@ def main():
             "scripts": [
                 REPO_ROOT / "tools" / "gridpack" / "test_gridpack_build.py",
                 REPO_ROOT / "tools" / "gridpack" / "test_gridpack_test.py",
+                REPO_ROOT / "tools" / "gridpack" / "test_fetch_model.py",
             ],
-            "description": "Gridpack builds via genproductions (carddir, bind mounts, arch, log parsing) and test events from a gridpack"
+            "description": "Gridpack builds via genproductions (carddir, bind mounts, arch, log parsing), published models fetched from the CMS web area, and test events from a gridpack"
         },
         "nano_analysis": {
             "scripts": [
