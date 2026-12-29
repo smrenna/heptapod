@@ -161,6 +161,60 @@ def _release_on_cvmfs(scram_arch: str, release: str,
                for kind in ("cmssw", "cmssw-patch"))
 
 
+# MG5's own output formats (madgraph_interface.py, _export_formats). `output`
+# takes one of these, or a plugin's, before the directory name.
+_MG5_OUTPUT_FORMATS = frozenset({
+    "madevent", "standalone", "standalone_msP", "standalone_msF", "matrix",
+    "standalone_rw", "madweight", "standalone_cpp", "pythia8", "aloha",
+    "matchbox_cpp", "matchbox", "standalone_gpu"})
+
+
+def _proc_card_output_dirs(proc_card_text: str) -> List[str]:
+    """
+    The directory each `output` line of a proc card names, in order.
+
+    MG5's check_output takes an optional format word, then a path unless the
+    next word is an option (-nojpeg). No path, or `auto`, means MG5 picks
+    PROC_<model>_N itself; that is returned as "" so the caller can say so.
+    """
+    dirs = []
+    for line in (proc_card_text or "").splitlines():
+        words = line.split("#", 1)[0].split()
+        if not words or words[0] != "output":
+            continue
+        args = [w for w in words[1:] if not w.startswith("-")]
+        # A known format word, or a plugin's (then a second word follows).
+        if args and (args[0] in _MG5_OUTPUT_FORMATS or len(args) > 1):
+            args = args[1:]
+        path = args[0] if args else ""
+        dirs.append("" if path == "auto" else os.path.normpath(path) if path else "")
+    return dirs
+
+
+def _check_output_name(proc_card_text: str, process_name: str) -> Optional[str]:
+    """
+    Refuse a proc card whose `output` would not be the directory the build
+    looks for.
+
+    gridpack_generation.sh runs MG5 on the card and then tests
+    `[ -d ${name} ]` in its work directory: any other output name fails only
+    after MG5 has generated the whole process, with "Process output directory
+    ... not found".
+    """
+    dirs = _proc_card_output_dirs(proc_card_text)
+    if process_name in dirs:
+        return None
+    if not dirs:
+        found = "has no `output` line, so MG5 names the directory itself"
+    else:
+        named = ", ".join(f"`output {d}`" if d else "`output` with no name"
+                          for d in dirs)
+        found = f"writes {named}"
+    return (f"The proc card {found}. gridpack_generation.sh looks for the "
+            f"directory {process_name} after MG5 runs and stops with 'Process "
+            f"output directory {process_name} not found' if it is missing.")
+
+
 def _proc_card_model_path(proc_card_text: str) -> Optional[str]:
     """
     Absolute model path from a proc card's `import model`, if it has one.
@@ -1392,8 +1446,18 @@ class GridpackBuildTool(BaseTool):
         proc_card = os.path.join(cards_src, f"{self.process_name}_proc_card.dat")
         model_path = None
         if os.path.isfile(proc_card):
-            with open(proc_card) as fh:
-                model_path = _proc_card_model_path(fh.read())
+            with open(proc_card, errors="replace") as fh:
+                proc_text = fh.read()
+            output_error = _check_output_name(proc_text, self.process_name)
+            if output_error:
+                return self.format_error(
+                    error="proc card output does not match process_name",
+                    reason=output_error,
+                    context="Nothing was written.",
+                    suggestion=f"End {os.path.basename(proc_card)} with "
+                               f"`output {self.process_name} -nojpeg` and call "
+                               "again.")
+            model_path = _proc_card_model_path(proc_text)
         else:
             warnings.append(
                 f"No {os.path.basename(proc_card)} in the cards directory -- "

@@ -46,6 +46,8 @@ from tools.gridpack.gridpack_build import (
     _customize_requests,
     _parse_slha,
     _proc_card_model_path,
+    _proc_card_output_dirs,
+    _check_output_name,
     _relative_carddir,
 )
 
@@ -452,7 +454,7 @@ def test_restriction_suffix_is_not_part_of_the_path(tmp_path: Path):
     model.mkdir(parents=True)
     dashed = tmp_path / "models" / "My-BSM_UFO"
     dashed.mkdir()
-    card = "import model {}\ngenerate p p > x x\n"
+    card = "import model {}\ngenerate p p > x x\noutput MyProc\n"
     assert _proc_card_model_path(card.format(f"{model}-full")) == str(model)
     assert _proc_card_model_path(card.format(f"{model}-no_b_mass")) == str(model)
     assert _proc_card_model_path(card.format(dashed)) == str(dashed)
@@ -859,6 +861,40 @@ def test_tool_refuses_a_misnamed_card_before_writing(tmp_path: Path):
     assert out.startswith("Error") and "did you mean MyProc_customizecards.dat" in out, out
     assert sorted(tmp_path.rglob("*")) == before, "a refused call wrote files"
     print("[OK] test_tool_refuses_a_misnamed_card_before_writing")
+
+
+def test_proc_card_output_dirs():
+    """`output` with or without a format word, options, comments, auto."""
+    assert _proc_card_output_dirs(PROC_CARD_LOCAL_MODEL) == ["MyProc"]
+    assert _proc_card_output_dirs("output madevent MyProc -nojpeg\n") == ["MyProc"]
+    assert _proc_card_output_dirs("output ./MyProc\n") == ["MyProc"]
+    assert _proc_card_output_dirs("output -nojpeg\n") == [""]
+    assert _proc_card_output_dirs("output auto\n") == [""]
+    assert _proc_card_output_dirs("# output MyProc\ngenerate p p > t t~\n") == []
+    assert _check_output_name(PROC_CARD_BARE_MODEL, "MyProc") is None
+    # The 2026-12-28 card: copied from CMS's LQ_S1 card maker, never renamed.
+    msg = _check_output_name("import model sm\ngenerate p p > t t~\n"
+                             "output S1LQ_TLTL_ele_M-1000_yukL-0pt5\n", "MyProc")
+    assert msg and "`output S1LQ_TLTL_ele_M-1000_yukL-0pt5`" in msg, msg
+    assert "Process output directory MyProc not found" in msg
+    msg = _check_output_name("import model sm\ngenerate p p > t t~\n", "MyProc")
+    assert msg and "no `output` line" in msg, msg
+    print("[OK] test_proc_card_output_dirs")
+
+
+def test_tool_refuses_a_wrong_output_name_before_writing(tmp_path: Path):
+    _fake_genproductions(tmp_path)
+    cards = _cards(tmp_path, proc_text=PROC_CARD_BARE_MODEL.replace(
+        "output MyProc", "output OtherName"))
+    before = sorted(tmp_path.rglob("*"))
+    out = GridpackBuildTool(base_directory=str(tmp_path)).execute(
+        process_name="MyProc", cards_dir=str(cards),
+        genproductions_dir=str(tmp_path / "genproductions"),
+        scram_arch="el8_amd64_gcc10", build_dir=str(tmp_path / "build"))
+    assert out.startswith("Error") and "output does not match process_name" in out, out
+    assert "`output MyProc -nojpeg`" in out and "Nothing was written" in out
+    assert sorted(tmp_path.rglob("*")) == before, "a refused call wrote files"
+    print("[OK] test_tool_refuses_a_wrong_output_name_before_writing")
 
 
 def test_param_card_parsing():
@@ -1295,6 +1331,7 @@ def main():
         test_container_for_arch,
         test_old_toolchain_arch_warns_about_python,
         test_proc_card_model_path,
+        test_proc_card_output_dirs,
         test_common_launch_dir,
         test_parse_gridpack_log,
         test_verify_build_rejects_a_successful_looking_failure,
@@ -1306,6 +1343,7 @@ def main():
     tmp_tests = [
         test_relative_carddir,
         test_customizecards_forbidden_literal,
+        test_tool_refuses_a_wrong_output_name_before_writing,
         test_tool_rejects_forbidden_literal,
         test_cards_are_synced_not_merely_copied,
         test_tool_copies_outside_cards_and_goes_relative,
