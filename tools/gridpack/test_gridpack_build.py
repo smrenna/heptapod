@@ -795,13 +795,18 @@ set param_card decay 9000005 Auto
 
 
 def _gridpack_tarball(path: Path, param_card: str,
-                      member: str = "process/madevent/Cards/param_card.dat") -> Path:
+                      member: str = "process/madevent/Cards/param_card.dat",
+                      padding: int = 0) -> Path:
+    """padding: bytes of random data, to pass the tool's few-MB size floor."""
     import io
     import tarfile
+    members = [("mgbasedir/Template/LO/Cards/param_card.dat", "BLOCK MASS\n"),
+               (member, param_card), ("runcmsgrid.sh", "#!/bin/bash\n")]
+    if padding:
+        members.append(("process/padding.bin", os.urandom(padding)))
     with tarfile.open(path, "w:xz") as tf:
-        for name, text in (("mgbasedir/Template/LO/Cards/param_card.dat", "BLOCK MASS\n"),
-                           (member, param_card), ("runcmsgrid.sh", "#!/bin/bash\n")):
-            data = text.encode()
+        for name, text in members:
+            data = text if isinstance(text, bytes) else text.encode()
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tf.addfile(info, io.BytesIO(data))
@@ -980,7 +985,8 @@ def test_stale_derived_mass_is_reported(tmp_path: Path):
     print("[OK] test_stale_derived_mass_is_reported")
 
 
-def _fake_build_container(tmp_path: Path, mg5: Path, tarball_src: Path) -> dict:
+def _fake_build_container(tmp_path: Path, mg5: Path, tarball_src: Path,
+                          xsec: str = "1.2e-02 +- 1.0e-04") -> dict:
     """A cmssw-el8 that 'builds' by copying a prepared tarball into place."""
     import stat
     bin_dir = tmp_path / "bin"
@@ -989,7 +995,7 @@ def _fake_build_container(tmp_path: Path, mg5: Path, tarball_src: Path) -> dict:
     fake.write_text(
         "#!/bin/bash\n"
         "echo started >> \"$FAKE_RUNS\"\n"
-        "echo 'INFO: Cross-section :   1.2e-02 +- 1.0e-04 pb'\n"
+        f"echo 'INFO: Cross-section :   {xsec} pb'\n"
         "mkdir -p \"$FAKE_PROCDIR\"\n"
         "cp \"$FAKE_SRC\" \"$FAKE_TARBALL\"\n")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
@@ -1076,7 +1082,48 @@ def test_finished_build_reports_a_param_mismatch(tmp_path: Path):
     assert r["warnings"][0].startswith("BUILD DOES NOT MATCH THE CARDS"), r["warnings"]
     assert r["params_check"]["checked"]["MS1"]["source"] == "expect_params"
     assert r["params_check"]["bsm_particles"]["9000005"]["mass_gev"] == 650.0
+    # The verdict comes first, not among the warnings.
+    assert list(r)[:3] == ["status", "build_ok", "verdict"], list(r)[:4]
+    assert r["status"] == "failed" and r["build_ok"] is False
+    assert r["verdict"].startswith("BUILD FAILED: do not test")
     print("[OK] test_finished_build_reports_a_param_mismatch")
+
+
+def _run_fake_build(tmp_path: Path, xsec: str) -> dict:
+    mg5 = _fake_genproductions(tmp_path)
+    cards = _cards(tmp_path)                     # no customizecards: nothing to mismatch
+    src = _gridpack_tarball(tmp_path / "prepared.tar.xz", BUILT_PARAM_CARD,
+                            padding=1_200_000)
+    env = _fake_build_container(tmp_path, mg5, src, xsec=xsec)
+    saved = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    try:
+        return json.loads(GridpackBuildTool(base_directory=str(tmp_path)).execute(
+            process_name="MyProc", cards_dir=str(cards),
+            genproductions_dir=str(tmp_path / "genproductions"),
+            scram_arch="el8_amd64_gcc10", run_build=True))
+    finally:
+        for k, v in saved.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def test_zero_cross_section_build_is_failed(tmp_path: Path):
+    """
+    The 2026-12-28 build: a tarball, returncode 0, and only the packed-grid
+    test's 0 +- 0 pb in the log. It was "ok" with the reason as warning 6.
+    """
+    r = _run_fake_build(tmp_path, "0 +- 0")
+    assert r["status"] == "failed" and r["build_ok"] is False, r
+    assert r["warnings"][0].startswith("BUILD LOOKS FAILED"), r["warnings"]
+    assert r["cross_sections_pb"] == [] and r["zero_reports_ignored"] == 1
+    print("[OK] test_zero_cross_section_build_is_failed")
+
+
+def test_good_build_is_ok(tmp_path: Path):
+    r = _run_fake_build(tmp_path, "1.2e-02 +- 1.0e-04")
+    assert r["status"] == "ok" and r["build_ok"] is True and "verdict" not in r, r
+    assert r["cross_section_pb"] == 1.2e-2
+    print("[OK] test_good_build_is_ok")
 
 
 def test_poll_after_grows_with_the_run():
@@ -1344,6 +1391,8 @@ def main():
         test_relative_carddir,
         test_customizecards_forbidden_literal,
         test_tool_refuses_a_wrong_output_name_before_writing,
+        test_zero_cross_section_build_is_failed,
+        test_good_build_is_ok,
         test_tool_rejects_forbidden_literal,
         test_cards_are_synced_not_merely_copied,
         test_tool_copies_outside_cards_and_goes_relative,

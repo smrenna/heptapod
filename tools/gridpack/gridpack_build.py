@@ -1783,8 +1783,10 @@ class GridpackBuildTool(BaseTool):
                 with open(paths["log"], errors="replace") as fh:
                     result.update(_parse_gridpack_log(fh.read()))
                 result.update(self._find_tarball(mg5_dir, arch))
-                warnings.extend(_verify_build(result))
-                self._add_params_check(result, cards_in_tree, warnings)
+                failures = _verify_build(result)
+                warnings[:0] = failures
+                failures = self._add_params_check(
+                    result, cards_in_tree, warnings) + failures
                 if st.get("cards") is None and not result.get(
                         "params_check", {}).get("match", True):
                     warnings.append(
@@ -1792,8 +1794,10 @@ class GridpackBuildTool(BaseTool):
                         "cards, so changed cards do not start a new one: "
                         f"remove {paths['pid']} and call again to rebuild.")
                 if st["returncode"] not in (0, None):
-                    warnings.append(f"The build exited with {st['returncode']}; "
+                    failures.append(f"The build exited with {st['returncode']}; "
                                     f"see {paths['log']}.")
+                    warnings.insert(len(failures) - 1, failures[-1])
+                self._set_verdict(result, failures)
             elif st["state"] == "lost" and same:
                 result.update(build="lost", pid=st.get("pid"), log_tail=_bg_tail(stem))
                 warnings.append(f"{st['reason']}. Remove {paths['pid']} to start again.")
@@ -1828,19 +1832,27 @@ class GridpackBuildTool(BaseTool):
                 with open(log_path, errors="replace") as fh:
                     result.update(_parse_gridpack_log(fh.read()))
                 result.update(self._find_tarball(mg5_dir, arch))
-                warnings.extend(_verify_build(result))
-                self._add_params_check(result, cards_in_tree, warnings)
+                failures = _verify_build(result)
+                warnings[:0] = failures
+                failures = self._add_params_check(
+                    result, cards_in_tree, warnings) + failures
+                if completed.returncode != 0:
+                    failures.append(f"The build exited with {completed.returncode}; "
+                                    f"see {log_path}.")
+                    warnings.insert(len(failures) - 1, failures[-1])
+                self._set_verdict(result, failures)
 
         if warnings:
             result["warnings"] = warnings
         return json.dumps(result, indent=2)
 
     def _add_params_check(self, result: Dict[str, Any], cards_dir: str,
-                          warnings: List[str]) -> None:
+                          warnings: List[str]) -> List[str]:
         """Compare the tarball's param_card with the cards; a mismatch goes
-        first among the warnings, since the gridpack must not be used."""
+        first among the warnings, since the gridpack must not be used, and
+        is returned."""
         if not result.get("tarball"):
-            return
+            return []
         report, problems = _check_built_params(
             result["tarball"], cards_dir, self.process_name, self.expect_params)
         result["params_check"] = report
@@ -1863,6 +1875,29 @@ class GridpackBuildTool(BaseTool):
                 "it itself when it can read the model (an absolute `import "
                 "model` path) and copies the cards.")
         warnings[:0] = problems
+        return problems
+
+    @staticmethod
+    def _set_verdict(result: Dict[str, Any], failures: List[str]) -> None:
+        """
+        Say at the top of a finished build's answer whether it can be used.
+
+        A failed build used to come back as status "ok" with the reason
+        among the warnings. On 2026-12-28 gpt-oss-120b read "BUILD LOOKS
+        FAILED" (no non-zero cross section) and "BUILD DOES NOT MATCH THE
+        CARDS", the sixth and first of six warnings, as optional, and tested
+        the tarball.
+        """
+        ordered: Dict[str, Any] = {"status": "failed" if failures else "ok",
+                                   "build_ok": not failures}
+        if failures:
+            ordered["verdict"] = (
+                "BUILD FAILED: do not test, shower or submit this tarball. "
+                "The reasons are the first warnings. Fix the cards and call "
+                "again with rebuild=True; stop and report if you cannot.")
+        ordered.update((k, v) for k, v in result.items() if k not in ordered)
+        result.clear()
+        result.update(ordered)
 
     def _old_tarballs(self, mg5_dir: str, arch: str) -> List[str]:
         """Tarballs of this process and arch already in the tree."""

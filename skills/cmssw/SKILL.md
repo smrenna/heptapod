@@ -75,7 +75,11 @@ name without a message (pitfall P10), so the tool refuses one. A finished build
 reports `params_check`: the tarball's param_card compared with every `set
 param_card` line, plus `expect_params` if given, and the mass and width of each
 BSM particle. A mismatch is the first warning, `BUILD DOES NOT MATCH THE
-CARDS`; do not shower that gridpack. Changed cards are a new build: call again
+CARDS`; do not shower that gridpack. A finished build that failed any check (a
+mismatch, no non-zero cross section, a tiny tarball, a non-zero exit) answers
+`status: "failed"`, `build_ok: false` and a `verdict`, with the reasons as the
+first warnings: none of them is optional, so stop and fix the cards or report;
+do not test the tarball. Changed cards are a new build: call again
 with `rebuild=True` and it starts one. It also checks the card against itself: a derived entry
 such as `9000005 6.500000e+02 # s1m13 : ms1` must equal the parameter it names.
 MG5 2.9.18 left that MASS line at the default after `set param_card LQPARAM 1
