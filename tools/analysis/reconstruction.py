@@ -92,6 +92,11 @@ class ResonanceReconstructionTool(BaseTool):
       "data_paths": {"m1": "path/to/m1.npy", ...},
       "summary": {"m1": {...}, "m2": {...}, "both": {...}}   # two_body_symmetric
     }
+    An event with no candidate is NaN in the .npy files (data_paths) and is
+    not filled in the histograms; each histogram's not_filled counts them.
+    pairing='balanced' is refused when most events hold neither 2 nor 4
+    objects (allow_partial_balanced=True runs it anyway).
+
     summary entries: n, n_failed (events with no candidate), median, p16, p84,
     width_68 (half the 16-84% range), mean, std, and with reference_mass
     n_in_window and fraction_in_window. "both" pools m1 and m2.
@@ -205,6 +210,12 @@ class ResonanceReconstructionTool(BaseTool):
         "default), 'leading' (two arrays: leading with leading, second with "
         "second) or 'min_delta_r' (two arrays: the lepton-jet pairing with the "
         "smaller sum of Delta R)."
+    )
+    allow_partial_balanced: bool = RuntimeField(
+        default=False,
+        description="Run pairing='balanced' although most events hold neither 2 "
+        "nor 4 objects (those events get no candidate). Leave False: select two "
+        "leptons and two jets first (GetHardestNTool, GetHardestNJetsTool)."
     )
     reference_mass: Optional[float] = RuntimeField(
         default=None,
@@ -432,7 +443,8 @@ class ResonanceReconstructionTool(BaseTool):
         2. Form all disjoint (a,b) pairs
         3. For each pairing, compute m1, m2
         4. Choose pairing that minimizes |m1 - m2|
-        5. Output: m1, m2, m_min, m_max per event
+        5. Output: m1, m2, m_min, m_max per event, NaN where an event has no
+           candidate (m2 alone for an event of two objects, one pair)
         """
         m1_list = []
         m2_list = []
@@ -448,21 +460,21 @@ class ResonanceReconstructionTool(BaseTool):
             if self.pairing != "balanced":
                 masses = self._two_array_pairing(ev)
                 if masses is None:
-                    masses = [0.0, 0.0]
+                    masses = [np.nan, np.nan]
                 m1_list.append(masses[0])
                 m2_list.append(masses[1])
                 good = [m for m in masses if m > 0]
-                m_min_list.append(min(masses) if len(good) == 2 else 0.0)
-                m_max_list.append(max(masses) if len(good) == 2 else 0.0)
+                m_min_list.append(min(masses) if len(good) == 2 else np.nan)
+                m_max_list.append(max(masses) if len(good) == 2 else np.nan)
                 continue
 
             # Check if we have enough objects
             if n_objects < 2:
                 # Not enough objects - add placeholder values
-                m1_list.append(0.0)
-                m2_list.append(0.0)
-                m_min_list.append(0.0)
-                m_max_list.append(0.0)
+                m1_list.append(np.nan)
+                m2_list.append(np.nan)
+                m_min_list.append(np.nan)
+                m_max_list.append(np.nan)
                 continue
 
             # Generate all possible disjoint pairings
@@ -477,13 +489,13 @@ class ResonanceReconstructionTool(BaseTool):
                 pairings = [[(0, 1)]]
             else:
                 # Only 2 or 4 objects pair up. Any other count marks this
-                # event failed (0, counted in n_events_failed) instead of
+                # event failed (NaN, counted in n_events_failed) instead of
                 # ending the whole sample: seen at LPC (2026-12-25), one event
                 # with 2 electrons and 1 jet stopped 10 000.
-                m1_list.append(0.0)
-                m2_list.append(0.0)
-                m_min_list.append(0.0)
-                m_max_list.append(0.0)
+                m1_list.append(np.nan)
+                m2_list.append(np.nan)
+                m_min_list.append(np.nan)
+                m_max_list.append(np.nan)
                 n_wrong_count += 1
                 continue
 
@@ -559,15 +571,15 @@ class ResonanceReconstructionTool(BaseTool):
                     m_max_list.append(max(best_pairing))
                 elif len(best_pairing) == 1:
                     m1_list.append(best_pairing[0])
-                    m2_list.append(0.0)
+                    m2_list.append(np.nan)
                     m_min_list.append(best_pairing[0])
                     m_max_list.append(best_pairing[0])
             else:
                 # No valid pairing found (e.g., all pairings failed Delta R cut)
-                m1_list.append(0.0)
-                m2_list.append(0.0)
-                m_min_list.append(0.0)
-                m_max_list.append(0.0)
+                m1_list.append(np.nan)
+                m2_list.append(np.nan)
+                m_min_list.append(np.nan)
+                m_max_list.append(np.nan)
 
         # Convert to numpy arrays
         results = {
@@ -644,12 +656,18 @@ class ResonanceReconstructionTool(BaseTool):
         histograms = []
 
         for name, values in results.items():
-            if len(values) == 0:
-                # Empty histogram
+            # An event with no candidate is NaN and is not filled: before
+            # 2026-12-30 it was 0 and filled the first bin (857 of 10 000
+            # events at 0-40 GeV in the LPC leptoquark run).
+            values = np.asarray(values, dtype=float)
+            finite = values[np.isfinite(values)]
+            not_filled = int(values.size - finite.size)
+            if finite.size == 0:
                 histograms.append({
                     "observable": name,
                     "bins": [],
-                    "counts": []
+                    "counts": [],
+                    "not_filled": not_filled,
                 })
                 continue
 
@@ -657,15 +675,16 @@ class ResonanceReconstructionTool(BaseTool):
             if self.hist_range is not None:
                 hist_range = tuple(self.hist_range)
             else:
-                hist_range = (float(np.min(values)), float(np.max(values)))
+                hist_range = (float(np.min(finite)), float(np.max(finite)))
 
             # Create histogram
-            counts, bin_edges = np.histogram(values, bins=self.hist_bins, range=hist_range)
+            counts, bin_edges = np.histogram(finite, bins=self.hist_bins, range=hist_range)
 
             histograms.append({
                 "observable": name,
                 "bins": bin_edges.tolist(),
-                "counts": counts.tolist()
+                "counts": counts.tolist(),
+                "not_filled": not_filled,
             })
 
         return histograms
@@ -749,6 +768,33 @@ class ResonanceReconstructionTool(BaseTool):
             # Calculate total objects per event (for reporting)
             n_total_objects = int(np.mean([len(ev["objects"]) for ev in events]))
 
+            # 'balanced' pairs exactly 2 or 4 objects. Before anything is
+            # written: refuse arrays whose events mostly hold another count.
+            # The 2026-12-30 LPC run gave it every electron and every jet
+            # (6 objects per event on average): 9201 of 10 000 events failed,
+            # and the 799 left read as the cleanest pairing.
+            if (self.template == "two_body_symmetric" and self.pairing == "balanced"
+                    and events and not self.allow_partial_balanced):
+                sizes = [len(ev["objects"]) for ev in events]
+                n_bad = sum(1 for n in sizes if n not in (2, 4))
+                if n_bad > len(events) / 2:
+                    return self.format_error(
+                        error="Arrays do not pair",
+                        reason=(f"pairing='balanced' pairs exactly 2 or 4 objects; "
+                                f"{n_bad} of {len(events)} events "
+                                f"({100.0 * n_bad / len(events):.0f}%) hold another "
+                                f"number (on average {np.mean(sizes):.1f} per event), "
+                                "so they would have no candidate, and the rest would "
+                                "be a selected minority."),
+                        context="Nothing was written.",
+                        suggestion=("Select the objects first: GetHardestNTool"
+                                    "(n_hardest=2, pdgids=[11, -11]) for two leptons "
+                                    "and GetHardestNJetsTool(n_hardest=2) for two jets, "
+                                    "then pass those two files; or use pairing="
+                                    "'leading' or 'min_delta_r', which take the two "
+                                    "leading objects of each array. "
+                                    "allow_partial_balanced=True runs it as it is."))
+
             # Run template analysis
             if self.template == "two_body_symmetric":
                 analysis_result = self._template_two_body_symmetric(events)
@@ -775,9 +821,9 @@ class ResonanceReconstructionTool(BaseTool):
             per_event_obs = [obs for obs in observables if obs.get("kind") == "per_event"]
             if per_event_obs and len(per_event_obs) > 0:
                 obs_name = per_event_obs[0]["name"]
-                values = results[obs_name]
-                n_successful = int(np.sum(values > 0))
-                n_failed = int(np.sum(values == 0))
+                values = np.asarray(results[obs_name], dtype=float)
+                n_successful = int(np.sum(np.isfinite(values) & (values > 0)))
+                n_failed = int(values.size - n_successful)
 
             # Build output JSON
             output = {

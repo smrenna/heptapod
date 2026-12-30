@@ -628,6 +628,72 @@ def test_error_handling():
 # ============================= Main Runner ============================ #
 # ====================================================================== #
 
+def test_failed_events_are_nan_and_not_filled():
+    """An event without a candidate is NaN in the .npy and is left out of the
+    histograms; before 2026-12-30 it was 0 and filled the first bin (857 of
+    10 000 events at 0-40 GeV in the LPC leptoquark run)."""
+    print("Testing failed events (NaN, not filled)...")
+    test_dir = Path(test_base_dir) / "test_failed_events"
+    shutil.rmtree(test_dir, ignore_errors=True)        # no output of an earlier run
+    test_dir.mkdir(parents=True)
+
+    def lepton(px, pz):
+        return {"px": px, "py": 0.0, "pz": pz, "E": float(np.hypot(px, pz)), "m": 0.0, "id": 11}
+
+    def jet(px, pz):
+        return {"px": px, "py": 0.0, "pz": pz, "E": float(np.hypot(px, pz)), "m": 0.0}
+
+    # Event 0: two leptons, two jets. Event 1: only one jet.
+    leptons = [[lepton(400.0, 10.0), lepton(-300.0, -20.0)],
+               [lepton(350.0, 5.0), lepton(-250.0, 15.0)]]
+    jets = [[jet(-380.0, 30.0), jet(320.0, -40.0)], [jet(-340.0, 20.0)]]
+    for name, key, rows in (("l.jsonl", "particles", leptons), ("j.jsonl", "jets", jets)):
+        with open(test_dir / name, "w") as fh:
+            for i, objs in enumerate(rows):
+                fh.write(json.dumps({"schema": "evtjsonl-1.0", "event_id": i,
+                                     "data": {key: objs}}) + "\n")
+    tool = ResonanceReconstructionTool(base_directory=str(test_dir))
+    r = json.loads(tool.execute(particle_arrays=["l.jsonl", "j.jsonl"],
+                                template="two_body_symmetric", pairing="leading",
+                                hist_bins=10, hist_range=[0.0, 2000.0],
+                                output_prefix="lead"))
+    assert r["n_events_successful"] == 1 and r["n_events_failed"] == 1, r
+    for name in ("m1", "m2", "m_min", "m_max"):
+        values = np.load(test_dir / r["data_paths"][name])
+        assert np.isfinite(values[0]) and values[0] > 0 and np.isnan(values[1]), (name, values)
+    for h in r["histograms"]:
+        assert sum(h["counts"]) == 1 and h["not_filled"] == 1, h
+    assert r["summary"]["m1"]["n"] == 1 and r["summary"]["m1"]["n_failed"] == 1, r["summary"]
+    print("  [✓] failed event: NaN, not filled, counted")
+
+
+def test_balanced_refuses_unselected_arrays():
+    """'balanced' pairs exactly 2 or 4 objects: arrays whose events mostly
+    hold another number are refused before anything is written."""
+    print("Testing balanced pairing on unselected arrays...")
+    test_dir = Path(test_base_dir) / "test_balanced_unselected"
+    shutil.rmtree(test_dir, ignore_errors=True)        # no output of an earlier run
+    test_dir.mkdir(parents=True)
+    def obj(sign):
+        return {"px": sign * 100.0, "py": 0.0, "pz": 0.0, "E": 100.0, "m": 0.0, "id": 11}
+    with open(test_dir / "three.jsonl", "w") as fh:
+        for i in range(4):     # 3 objects in three events, 4 (back to back) in one
+            objs = [obj(+1), obj(-1)] * 2 if i == 0 else [obj(+1), obj(-1), obj(+1)]
+            fh.write(json.dumps({"schema": "evtjsonl-1.0", "event_id": i,
+                                 "data": {"particles": objs}}) + "\n")
+    tool = ResonanceReconstructionTool(base_directory=str(test_dir))
+    out = tool.execute(particle_arrays=["three.jsonl"], template="two_body_symmetric",
+                       output_prefix="b")
+    assert out.startswith("Error") and "Arrays do not pair" in out, out
+    assert "3 of 4 events (75%)" in out and "allow_partial_balanced=True" in out, out
+    assert not list(test_dir.glob("b_*.npy"))
+    r = json.loads(tool.execute(particle_arrays=["three.jsonl"], template="two_body_symmetric",
+                                output_prefix="b", allow_partial_balanced=True))
+    assert r["n_events_successful"] == 1 and r["n_events_failed"] == 3, r
+    assert r["summary"]["m1"]["median"] == 200.0, r["summary"]
+    print("  [✓] refused, and run with allow_partial_balanced=True")
+
+
 def main():
     """Run all tests."""
     import argparse
@@ -664,6 +730,8 @@ def main():
 
         # Error handling tests
         test_error_handling()
+        test_failed_events_are_nan_and_not_filled()
+        test_balanced_refuses_unselected_arrays()
 
         print()
         print("=" * 60)

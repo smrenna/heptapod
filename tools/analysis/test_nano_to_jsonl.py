@@ -302,12 +302,23 @@ def test_lq_chain_through_the_analysis_tools():
         assert abs(r["summary"]["median"] - 1000.0) < 0.01, r
         assert r["summary"]["fraction_in_window"] == 1.0, r
 
-        # 'balanced' on events with neither 2 nor 4 objects (here 6): each such
-        # event fails and is counted, the sample is not stopped.
+        # 'balanced' on events with neither 2 nor 4 objects (here 6): refused,
+        # nothing written (the 2026-12-30 run: 9201 of 10 000 events failed).
+        out = ResonanceReconstructionTool(base_directory=tmp).execute(
+            particle_arrays=["e2.jsonl", "j2.jsonl", "e2.jsonl"],
+            template="two_body_symmetric", output_prefix="six")
+        assert out.startswith("Error") and "Arrays do not pair" in out, out
+        assert "3 of 3 events" in out and "GetHardestNTool" in out, out
+        assert not list(Path(tmp).glob("six*"))
+        # With the override each such event fails, is counted, and is NaN.
         r = call(ResonanceReconstructionTool,
                  particle_arrays=["e2.jsonl", "j2.jsonl", "e2.jsonl"],
-                 template="two_body_symmetric", output_prefix="six")
+                 template="two_body_symmetric", output_prefix="six",
+                 allow_partial_balanced=True)
         assert r["n_events_failed"] == 3 and "neither 2 nor 4" in r["warning"], r
+        assert np.isnan(np.load(Path(tmp) / r["data_paths"]["m1"])).all()
+        h = {x["observable"]: x for x in r["histograms"]}["m1"]
+        assert h["counts"] == [] and h["not_filled"] == 3, h
 
         # One array only: the two-array pairings are refused.
         out = ResonanceReconstructionTool(base_directory=tmp).execute(

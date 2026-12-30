@@ -15,8 +15,9 @@ import numpy as np
 def mass_summary(values, reference_mass: Optional[float] = None,
                  window: float = 0.1) -> Dict[str, Any]:
     """
-    Summarise the positive, finite entries of `values` (0 marks an event the
-    reconstruction could not do, so it is left out and counted in n_failed).
+    Summarise the positive, finite entries of `values` (NaN, or 0 in older
+    outputs, marks an event the reconstruction could not do, so it is left
+    out and counted in n_failed).
 
     Returns n, n_failed, median, p16, p84, width_68 (half the 16-84% range,
     the sigma of a Gaussian), mean and std. With reference_mass: n_in_window
