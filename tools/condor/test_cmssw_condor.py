@@ -1457,6 +1457,38 @@ def test_genxsec_combined_error_is_event_weighted():
     print("[OK] test_genxsec_combined_error_is_event_weighted")
 
 
+# The 40 jobs of the 2026-12-30 LPC production (1 TeV S1 pair, 250 events
+# each): the GenXSecAnalyzer and event-count lines of each job's .out, as
+# CondorJobStatusTool reads them, cut out of the logs unedited.
+_SPREAD_LOGS = Path(__file__).parent / "tests" / "fixtures" / "genxsec_s1lq_40_jobs_20261230.txt"
+
+
+def test_genxsec_reports_the_per_job_spread():
+    jobs = {}
+    for block in _SPREAD_LOGS.read_text().split("== job.86961482.")[1:]:
+        proc, _, text = block.partition(".out\n")
+        jobs[proc] = mod._parse_genxsec(text)
+    assert len(jobs) == 40
+    tot = mod._combine_genxsec(jobs)
+    sp = tot["per_job_spread"]
+    assert sp["jobs"] == 40 and abs(sp["mean_pb"] - 3.635225e-3) < 1e-9, sp
+    assert abs(sp["std_pb"] - 3.397e-5) < 2e-8 and abs(sp["relative_std"] - 0.0093) < 1e-4, sp
+    assert (sp["min_pb"], sp["max_pb"]) == (3.552e-3, 3.703e-3), sp
+    assert abs(sp["chi2_ndf"] - 1.27) < 0.01, sp
+    assert abs(sp["error_of_mean_from_spread_pb"] - 5.37e-6) < 1e-8, sp
+    assert "outlier_jobs" not in sp and "note" not in sp
+    # Equal events per job: the combined value is the mean.
+    assert abs(tot["cross_section_pb"] - sp["mean_pb"]) < 1e-12
+    # A job far off its error: named, and the note says which error to quote.
+    off = dict(jobs["7"], xsec_final_pb=3.9e-3)
+    sp = mod._combine_genxsec(dict(jobs, **{"7": off}))["per_job_spread"]
+    assert sp["outlier_jobs"][0]["job"] == 7 and sp["outlier_jobs"][0]["pull"] > 4, sp
+    assert sp["max_job"] == 7 and sp["chi2_ndf"] > 2 and "error_of_mean_from_spread_pb" in sp["note"]
+    # One job: no spread.
+    assert "per_job_spread" not in mod._combine_genxsec({"0": jobs["0"]})
+    print("[OK] test_genxsec_reports_the_per_job_spread")
+
+
 def _fake_tails(answers, clock, calls):
     """
     subprocess.run stand-in for a status call with running jobs: condor_q says
@@ -2570,6 +2602,7 @@ def main():
         test_job_patch_sets_events_and_adds_genxsec,
         test_genxsec_parse_and_combine,
         test_genxsec_combined_error_is_event_weighted,
+        test_genxsec_reports_the_per_job_spread,
         test_schedd_from_user_log,
         test_genxsec_without_filter_and_with_negative_weights,
         test_jdl_always_sets_transfer_output_files,

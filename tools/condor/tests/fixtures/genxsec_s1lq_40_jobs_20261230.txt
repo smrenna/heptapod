@@ -1,0 +1,320 @@
+== job.86961482.0.out
+After filter: final cross section = 3.649e-03 +- 3.051e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.649e-03 +- 3.051e-05 pb
+Before matching: total cross section = 3.649e-03 +- 3.051e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.9122) / (0.9122) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.1.out
+After filter: final cross section = 3.635e-03 +- 2.985e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.635e-03 +- 2.985e-05 pb
+Before matching: total cross section = 3.635e-03 +- 2.985e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.908818) / (0.908818) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.2.out
+After filter: final cross section = 3.691e-03 +- 3.089e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.691e-03 +- 3.089e-05 pb
+Before matching: total cross section = 3.691e-03 +- 3.089e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.92282) / (0.92282) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.3.out
+After filter: final cross section = 3.621e-03 +- 3.021e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.621e-03 +- 3.021e-05 pb
+Before matching: total cross section = 3.621e-03 +- 3.021e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.905292) / (0.905292) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.4.out
+After filter: final cross section = 3.582e-03 +- 2.972e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.582e-03 +- 2.972e-05 pb
+Before matching: total cross section = 3.582e-03 +- 2.972e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.895582) / (0.895582) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.5.out
+After filter: final cross section = 3.626e-03 +- 3.146e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.626e-03 +- 3.146e-05 pb
+Before matching: total cross section = 3.626e-03 +- 3.146e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.906605) / (0.906605) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.6.out
+After filter: final cross section = 3.666e-03 +- 2.989e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.666e-03 +- 2.989e-05 pb
+Before matching: total cross section = 3.666e-03 +- 2.989e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.91652) / (0.91652) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.7.out
+After filter: final cross section = 3.650e-03 +- 2.981e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.650e-03 +- 2.981e-05 pb
+Before matching: total cross section = 3.650e-03 +- 2.981e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.91256) / (0.91256) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.8.out
+After filter: final cross section = 3.552e-03 +- 2.995e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.552e-03 +- 2.995e-05 pb
+Before matching: total cross section = 3.552e-03 +- 2.995e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.888118) / (0.888118) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.9.out
+After filter: final cross section = 3.619e-03 +- 3.016e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.619e-03 +- 3.016e-05 pb
+Before matching: total cross section = 3.619e-03 +- 3.016e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.904642) / (0.904642) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.10.out
+After filter: final cross section = 3.629e-03 +- 2.968e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.629e-03 +- 2.968e-05 pb
+Before matching: total cross section = 3.629e-03 +- 2.968e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.907365) / (0.907365) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.11.out
+After filter: final cross section = 3.572e-03 +- 3.017e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.572e-03 +- 3.017e-05 pb
+Before matching: total cross section = 3.572e-03 +- 3.017e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.893042) / (0.893042) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.12.out
+After filter: final cross section = 3.649e-03 +- 2.917e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.649e-03 +- 2.917e-05 pb
+Before matching: total cross section = 3.649e-03 +- 2.917e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.912197) / (0.912197) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.13.out
+After filter: final cross section = 3.655e-03 +- 2.975e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.655e-03 +- 2.975e-05 pb
+Before matching: total cross section = 3.655e-03 +- 2.975e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.913698) / (0.913698) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.14.out
+After filter: final cross section = 3.703e-03 +- 3.033e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.703e-03 +- 3.033e-05 pb
+Before matching: total cross section = 3.703e-03 +- 3.033e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.925637) / (0.925637) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.15.out
+After filter: final cross section = 3.667e-03 +- 3.006e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.667e-03 +- 3.006e-05 pb
+Before matching: total cross section = 3.667e-03 +- 3.006e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.916717) / (0.916717) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.16.out
+After filter: final cross section = 3.629e-03 +- 3.014e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.629e-03 +- 3.014e-05 pb
+Before matching: total cross section = 3.629e-03 +- 3.014e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.907132) / (0.907132) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.17.out
+After filter: final cross section = 3.626e-03 +- 2.971e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.626e-03 +- 2.971e-05 pb
+Before matching: total cross section = 3.626e-03 +- 2.971e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.906513) / (0.906513) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.18.out
+After filter: final cross section = 3.640e-03 +- 2.926e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.640e-03 +- 2.926e-05 pb
+Before matching: total cross section = 3.640e-03 +- 2.926e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.910103) / (0.910103) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.19.out
+After filter: final cross section = 3.671e-03 +- 2.902e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.671e-03 +- 2.902e-05 pb
+Before matching: total cross section = 3.671e-03 +- 2.902e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.917763) / (0.917763) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.20.out
+After filter: final cross section = 3.679e-03 +- 3.035e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.679e-03 +- 3.035e-05 pb
+Before matching: total cross section = 3.679e-03 +- 3.035e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.91971) / (0.91971) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.21.out
+After filter: final cross section = 3.593e-03 +- 2.964e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.593e-03 +- 2.964e-05 pb
+Before matching: total cross section = 3.593e-03 +- 2.964e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.898325) / (0.898325) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.22.out
+After filter: final cross section = 3.629e-03 +- 2.964e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.629e-03 +- 2.964e-05 pb
+Before matching: total cross section = 3.629e-03 +- 2.964e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.90733) / (0.90733) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.23.out
+After filter: final cross section = 3.591e-03 +- 2.986e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.591e-03 +- 2.986e-05 pb
+Before matching: total cross section = 3.591e-03 +- 2.986e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.897637) / (0.897637) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.24.out
+After filter: final cross section = 3.579e-03 +- 3.060e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.579e-03 +- 3.060e-05 pb
+Before matching: total cross section = 3.579e-03 +- 3.060e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.894852) / (0.894852) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.25.out
+After filter: final cross section = 3.691e-03 +- 3.018e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.691e-03 +- 3.018e-05 pb
+Before matching: total cross section = 3.691e-03 +- 3.018e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.922713) / (0.922713) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.26.out
+After filter: final cross section = 3.643e-03 +- 2.954e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.643e-03 +- 2.954e-05 pb
+Before matching: total cross section = 3.643e-03 +- 2.954e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.910735) / (0.910735) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.27.out
+After filter: final cross section = 3.646e-03 +- 2.998e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.646e-03 +- 2.998e-05 pb
+Before matching: total cross section = 3.646e-03 +- 2.998e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.91158) / (0.91158) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.28.out
+After filter: final cross section = 3.602e-03 +- 3.021e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.602e-03 +- 3.021e-05 pb
+Before matching: total cross section = 3.602e-03 +- 3.021e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.900398) / (0.900398) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.29.out
+After filter: final cross section = 3.627e-03 +- 2.980e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.627e-03 +- 2.980e-05 pb
+Before matching: total cross section = 3.627e-03 +- 2.980e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.906715) / (0.906715) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.30.out
+After filter: final cross section = 3.639e-03 +- 2.999e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.639e-03 +- 2.999e-05 pb
+Before matching: total cross section = 3.639e-03 +- 2.999e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.90984) / (0.90984) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.31.out
+After filter: final cross section = 3.621e-03 +- 2.985e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.621e-03 +- 2.985e-05 pb
+Before matching: total cross section = 3.621e-03 +- 2.985e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.905258) / (0.905258) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.32.out
+After filter: final cross section = 3.595e-03 +- 3.014e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.595e-03 +- 3.014e-05 pb
+Before matching: total cross section = 3.595e-03 +- 3.014e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.8987) / (0.8987) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.33.out
+After filter: final cross section = 3.642e-03 +- 2.680e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.642e-03 +- 2.680e-05 pb
+Before matching: total cross section = 3.642e-03 +- 2.680e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.910495) / (0.910495) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.34.out
+After filter: final cross section = 3.674e-03 +- 3.019e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.674e-03 +- 3.019e-05 pb
+Before matching: total cross section = 3.674e-03 +- 3.019e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.918532) / (0.918532) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.35.out
+After filter: final cross section = 3.674e-03 +- 2.967e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.674e-03 +- 2.967e-05 pb
+Before matching: total cross section = 3.674e-03 +- 2.967e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.91854) / (0.91854) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.36.out
+After filter: final cross section = 3.650e-03 +- 3.052e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.650e-03 +- 3.052e-05 pb
+Before matching: total cross section = 3.650e-03 +- 3.052e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.912462) / (0.912462) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.37.out
+After filter: final cross section = 3.633e-03 +- 2.953e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.633e-03 +- 2.953e-05 pb
+Before matching: total cross section = 3.633e-03 +- 2.953e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.908225) / (0.908225) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.38.out
+After filter: final cross section = 3.626e-03 +- 3.044e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.626e-03 +- 3.044e-05 pb
+Before matching: total cross section = 3.626e-03 +- 3.044e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.906452) / (0.906452) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250
+== job.86961482.39.out
+After filter: final cross section = 3.643e-03 +- 2.965e-05 pb
+After filter: final fraction of events with negative weights = 0.000e+00 +- 0.000e+00
+After matching: total cross section = 3.643e-03 +- 2.965e-05 pb
+Before matching: total cross section = 3.643e-03 +- 2.965e-05 pb
+Filter efficiency (event-level)= (250) / (250) = 1.000e+00 +- 0.000e+00    [TO BE USED IN MCM]
+Filter efficiency (taking into account weights)= (0.910807) / (0.910807) = 1.000e+00 +- 0.000e+00
+[heptapod] events this job: 250

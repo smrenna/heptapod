@@ -525,6 +525,59 @@ def _combine_genxsec(jobs: Dict[str, Dict[str, float]]) -> Dict[str, Any]:
             if all(err in v for v in have):
                 out[name.replace("_pb", "_err_pb")] = math.sqrt(
                     sum((v[err] * v["generated"]) ** 2 for v in have)) / w
+    spread = _job_spread(rep, out.get("cross_section_pb"))
+    if spread:
+        out["per_job_spread"] = spread
+    return out
+
+
+def _job_spread(rep: Dict[str, Dict[str, float]],
+                combined: Optional[float]) -> Dict[str, Any]:
+    """
+    How the jobs' final cross sections scatter: n, mean, standard deviation
+    (and relative), the lowest and highest job, the error of the mean from
+    the spread, and with every job's error the chi2/ndf of the jobs about
+    the combined value and the jobs more than 4 of their own errors off it.
+    {} for fewer than two jobs.
+
+    The combined error assumes the jobs' quoted errors; the spread checks
+    them. On LPC (2026-12-30, 40 jobs x 250 events of a 1 TeV S1 pair): sd
+    0.93%, chi2/ndf 1.27, error of the mean 5.4e-6 pb from the spread
+    against 4.7e-6 pb combined.
+    """
+    have = [(k, v["xsec_final_pb"]) for k, v in rep.items() if "xsec_final_pb" in v]
+    n = len(have)
+    if n < 2:
+        return {}
+    values = [x for _, x in have]
+    mean = sum(values) / n
+    sd = math.sqrt(sum((x - mean) ** 2 for x in values) / (n - 1))
+    low = min(have, key=lambda kx: kx[1])
+    high = max(have, key=lambda kx: kx[1])
+
+    def job(k):
+        return int(k) if str(k).isdigit() else k
+    out: Dict[str, Any] = {
+        "jobs": n, "mean_pb": mean, "std_pb": sd,
+        "relative_std": sd / mean if mean else None,
+        "min_pb": low[1], "min_job": job(low[0]),
+        "max_pb": high[1], "max_job": job(high[0]),
+        "error_of_mean_from_spread_pb": sd / math.sqrt(n),
+    }
+    errs = {k: rep[k].get("xsec_final_err_pb") for k, _ in have}
+    if combined is not None and all(e and e > 0 for e in errs.values()):
+        pulls = {k: (x - combined) / errs[k] for k, x in have}
+        out["chi2_ndf"] = sum(p * p for p in pulls.values()) / (n - 1)
+        far = sorted(((k, p) for k, p in pulls.items() if abs(p) > 4),
+                     key=lambda kp: -abs(kp[1]))
+        if far:
+            out["outlier_jobs"] = [{"job": job(k), "xsec_pb": rep[k]["xsec_final_pb"],
+                                    "pull": round(p, 1)} for k, p in far]
+        if out["chi2_ndf"] > 2:
+            out["note"] = (
+                f"the jobs scatter more than their quoted errors allow (chi2/ndf "
+                f"{out['chi2_ndf']:.1f}): quote error_of_mean_from_spread_pb as "
+                "the error of the combined cross section, not cross_section_err_pb")
     return out
 
 
@@ -2150,6 +2203,13 @@ class CondorJobStatusTool(BaseTool):
             tails share TAIL_BUDGET_S seconds; a job whose tail timed out,
             failed or was not reached is listed in live_stdout_missing with
             the reason, never silently left out.
+
+    The generator block adds up the jobs' GenXSecAnalyzer summaries
+    (cross_section_pb and its event-weighted error), and per_job_spread says
+    how the jobs scatter: mean, std_pb and relative_std, the lowest and
+    highest job, error_of_mean_from_spread_pb, chi2_ndf of the jobs about
+    the combined value, and outlier_jobs more than 4 of their own errors
+    off it. Report the spread with the combined cross section.
     """
 
     # ======================== Runtime fields ======================== #
