@@ -13,6 +13,7 @@ import sys
 from orchestral.tools.base.tool import BaseTool
 from orchestral.tools.base.field_utils import RuntimeField, StateField
 from tools.analysis.mass_summary import mass_summary
+from tools.analysis.object_keys import ObjectKeyError, event_objects
 
 # Configure tqdm to prevent multiple line printing
 TQDM_CONFIG = {
@@ -43,7 +44,8 @@ class ResonanceReconstructionTool(BaseTool):
     Required:
     - particle_arrays: List of paths to JSONL files, each containing pre-selected particles/jets
       * Example: ["hardest_2_leptons.jsonl", "hardest_2_jets.jsonl"]
-      * Each file must use evtjsonl-1.0 schema with "particles" or "jets" key
+      * Each file must use evtjsonl-1.0 schema with a "particles" or a "jets"
+        key, not both: NanoAODToJSONLTool's file, which has both, is refused
       * All files must have the same number of events
     - template: Analysis pattern to use
       * "two_body_symmetric": Pair-produced resonances (X -> ab), two candidates
@@ -183,7 +185,7 @@ class ResonanceReconstructionTool(BaseTool):
 
     # ========================== Runtime Fields ============================ #
     particle_arrays: List[str] = RuntimeField(
-        description="List of paths to JSONL files containing pre-selected particles/jets. Files can use either 'particles' or 'jets' key. All files must have the same number of events."
+        description="List of paths to JSONL files containing pre-selected particles/jets. Each file has a 'particles' (GetHardestNTool) or a 'jets' (GetHardestNJetsTool) key, not both. All files must have the same number of events."
     )
     template: str = RuntimeField(
         description="Analysis template: 'two_body_symmetric' or 'n_body_all_pairs'"
@@ -361,21 +363,9 @@ class ResonanceReconstructionTool(BaseTool):
             for array_idx, array in enumerate(all_arrays):
                 event = array[event_idx]
 
-                if "data" not in event:
-                    raise ValueError(
-                        f"Event {event_idx} in array {array_idx} missing 'data' key"
-                    )
-
-                # Try both 'particles' and 'jets' keys
-                objects = None
-                if "particles" in event["data"]:
-                    objects = event["data"]["particles"]
-                elif "jets" in event["data"]:
-                    objects = event["data"]["jets"]
-                else:
-                    raise ValueError(
-                        f"Event {event_idx} in array {array_idx} has neither 'data.particles' nor 'data.jets' key"
-                    )
+                # data.particles or data.jets; both (NanoAODToJSONLTool's
+                # file) or neither is an ObjectKeyError.
+                objects = event_objects(event, f"{array_paths[array_idx]}, event {event_idx}")
 
                 # Convert to 4-vectors and track array origin
                 for obj in objects:
@@ -856,6 +846,10 @@ class ResonanceReconstructionTool(BaseTool):
 
             return json.dumps(output, separators=(",", ":"), ensure_ascii=False)
 
+        except ObjectKeyError as e:
+            return self.format_error(error=e.error, reason=e.reason,
+                                     context="Nothing was written.",
+                                     suggestion=e.suggestion)
         except Exception as e:
             return self.format_error(
                 error="Processing Error",

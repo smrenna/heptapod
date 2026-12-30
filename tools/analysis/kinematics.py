@@ -12,6 +12,7 @@ import sys
 from orchestral.tools.base.tool import BaseTool
 from orchestral.tools.base.field_utils import RuntimeField, StateField
 from tools.analysis.mass_summary import mass_summary
+from tools.analysis.object_keys import ObjectKeyError, event_objects
 
 # Configure tqdm to prevent multiple line printing
 TQDM_CONFIG = {
@@ -2173,7 +2174,9 @@ class FilterByDeltaRTool(BaseTool):
     Required:
     - particle_arrays: List of paths to JSONL files containing pre-selected objects
       * Example: ["leptons.jsonl", "jets.jsonl"]
-      * Each file must use evtjsonl-1.0 schema with "particles" or "jets" key
+      * Each file must use evtjsonl-1.0 schema with a "particles" or a "jets"
+        key, not both: NanoAODToJSONLTool's file, which has both, is refused;
+        make the files with GetHardestNTool and GetHardestNJetsTool
       * All files must have the same number of events
     - delta_r_threshold: Delta R separation threshold
     - filter_mode: How to apply the filter
@@ -2260,7 +2263,7 @@ class FilterByDeltaRTool(BaseTool):
 
     # ========================== Runtime Fields ============================ #
     particle_arrays: List[str] = RuntimeField(
-        description="List of paths to JSONL files containing particles/jets. All must have same number of events."
+        description="List of paths to JSONL files, each with data.particles (GetHardestNTool) or data.jets (GetHardestNJetsTool), not both. All must have same number of events."
     )
     delta_r_threshold: float = RuntimeField(
         description="Delta R separation threshold. Objects with Delta R < threshold are affected by filter."
@@ -2350,27 +2353,21 @@ class FilterByDeltaRTool(BaseTool):
 
         return all_arrays
 
-    def _extract_objects(self, event: dict) -> List[dict]:
+    def _extract_objects(self, event: dict, where: str = "an event") -> List[dict]:
         """
         Extract objects (particles or jets) from an event.
 
         Args:
             event: Event dictionary with 'data' key
+            where: the file and event, for the error
 
         Returns:
             List of objects with px, py, pz, E, and computed eta, phi
-        """
-        if "data" not in event:
-            raise ValueError("Event missing 'data' key")
 
-        # Try both 'particles' and 'jets' keys
-        objects = None
-        if "particles" in event["data"]:
-            objects = event["data"]["particles"]
-        elif "jets" in event["data"]:
-            objects = event["data"]["jets"]
-        else:
-            raise ValueError("Event has neither 'data.particles' nor 'data.jets' key")
+        Raises ObjectKeyError for an event with both data.particles and
+        data.jets (NanoAODToJSONLTool's file, ambiguous) or neither.
+        """
+        objects = event_objects(event, where)
 
         # Compute eta, phi for each object
         objects_with_coords = []
@@ -2434,7 +2431,9 @@ class FilterByDeltaRTool(BaseTool):
                 # Extract objects from all arrays for this event
                 event_objects = []
                 for array_idx, array in enumerate(all_arrays):
-                    objects = self._extract_objects(array[event_idx])
+                    objects = self._extract_objects(
+                        array[event_idx],
+                        f"{self.particle_arrays[array_idx]}, event {event_idx}")
                     event_objects.append(objects)
                     objects_before[array_idx] += len(objects)
 
@@ -2567,6 +2566,10 @@ class FilterByDeltaRTool(BaseTool):
 
             return json.dumps(result, separators=(",", ":"), ensure_ascii=False)
 
+        except ObjectKeyError as e:
+            return self.format_error(error=e.error, reason=e.reason,
+                                     context="Nothing was written.",
+                                     suggestion=e.suggestion)
         except Exception as e:
             return self.format_error(
                 error="Processing Error",

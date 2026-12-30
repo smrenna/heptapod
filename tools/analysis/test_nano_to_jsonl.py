@@ -255,7 +255,8 @@ def test_lq_chain_through_the_analysis_tools():
         print("[SKIP] test_lq_chain_through_the_analysis_tools (no uproot)")
         return
     from tools.analysis.kinematics import (
-        CalculateInvariantMassTool, GetHardestNJetsTool, GetHardestNTool)
+        CalculateInvariantMassTool, FilterByDeltaRTool, GetHardestNJetsTool,
+        GetHardestNTool)
     from tools.analysis.reconstruction import ResonanceReconstructionTool
     with tempfile.TemporaryDirectory() as tmp:
         _write_lq_nano(Path(tmp, "lq.root"))
@@ -319,6 +320,41 @@ def test_lq_chain_through_the_analysis_tools():
         assert np.isnan(np.load(Path(tmp) / r["data_paths"]["m1"])).all()
         h = {x["observable"]: x for x in r["histograms"]}["m1"]
         assert h["counts"] == [] and h["not_filled"] == 3, h
+
+        # The converter's own file has data.particles and data.jets: the
+        # one-collection tools refuse it, and a file with neither, before
+        # writing anything (the 2026-12-30 run wrote data.electrons by hand).
+        for tool, kw in (
+                (FilterByDeltaRTool, dict(particle_arrays=["e2.jsonl", "ev.jsonl"],
+                                          delta_r_threshold=0.4, filter_mode="remove_second",
+                                          output_paths=["x1.jsonl", "x2.jsonl"],
+                                          apply_to_arrays=[1])),
+                (ResonanceReconstructionTool, dict(particle_arrays=["e2.jsonl", "ev.jsonl"],
+                                                   template="two_body_symmetric",
+                                                   pairing="leading", output_prefix="x"))):
+            out = tool(base_directory=tmp).execute(**kw)
+            assert out.startswith("Error") and "Two collections in one file" in out, out
+            assert "ev.jsonl, event 0" in out and "GetHardestNJetsTool(n_hardest=100)" in out
+            assert not list(Path(tmp).glob("x*")), out
+        Path(tmp, "hand.jsonl").write_text("".join(
+            json.dumps({"event_id": i, "data": {"electrons": []}}) + "\n" for i in range(3)))
+        out = FilterByDeltaRTool(base_directory=tmp).execute(
+            particle_arrays=["hand.jsonl", "j2.jsonl"], delta_r_threshold=0.4,
+            filter_mode="remove_second", output_paths=["x1.jsonl", "x2.jsonl"])
+        assert "No collection to read" in out and "it has data.electrons" in out, out
+        # The recipe the messages give: all jets, cleaned of the electrons,
+        # then the two hardest.
+        call(GetHardestNJetsTool, input_path="ev.jsonl", output_path="jall.jsonl",
+             n_hardest=100)
+        call(FilterByDeltaRTool, particle_arrays=["e2.jsonl", "jall.jsonl"],
+                 delta_r_threshold=0.4, filter_mode="remove_second", apply_to_arrays=[1],
+                 output_paths=["e2c.jsonl", "jallc.jsonl"])
+        call(GetHardestNJetsTool, input_path="jallc.jsonl", output_path="j2c.jsonl",
+             n_hardest=2)
+        r = call(ResonanceReconstructionTool, particle_arrays=["e2c.jsonl", "j2c.jsonl"],
+                 template="two_body_symmetric", pairing="min_delta_r",
+                 reference_mass=1000.0, output_prefix="clean")
+        assert abs(r["summary"]["both"]["median"] - 1000.0) < 0.5, r["summary"]
 
         # One array only: the two-array pairings are refused.
         out = ResonanceReconstructionTool(base_directory=tmp).execute(
