@@ -394,8 +394,11 @@ def main():
             "description": "Reverse Lagrangian check (sanitizer, blank agent, review package)"
         },
         "mg5": {
-            "script": REPO_ROOT / "tools" / "mg5" / "test_mg5.py",
-            "description": "MadGraph tools (card editing, event generation, LHE conversion)"
+            "scripts": [
+                REPO_ROOT / "tools" / "mg5" / "test_mg5.py",
+                REPO_ROOT / "tools" / "mg5" / "test_process_orders.py",
+            ],
+            "description": "MadGraph tools (card editing, event generation, LHE conversion, where a decay chain's coupling orders go)"
         },
         "events": {
             "script": REPO_ROOT / "tools" / "events" / "test_convert.py",

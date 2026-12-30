@@ -1268,6 +1268,49 @@ def test_zero_cross_section_names_the_cut(tmp_path: Path):
     print("[OK] test_zero_cross_section_names_the_cut")
 
 
+# The 2026-12-30 run's proc card: QCD=2 after the last decay's parenthesis.
+# MG5 gave it to `s1m13* > u~ e+` and built the production at WEIGHTED<=2,
+# t-channel lepton exchange included (50 diagrams; 11 with NP=0 on it).
+PROC_ORDER_AFTER_DECAY = """import model LO_LQ_S1_runningPtclWidth
+define p = g u u~ d d~ s s~ c c~ b b~
+generate p p > S1m13 S1m13*, (S1m13 > u e-), (S1m13* > u~ e+) QCD=2
+output MyProc
+"""
+
+
+def test_tool_refuses_orders_after_a_decay(tmp_path: Path):
+    _fake_genproductions(tmp_path)
+    customize = ("set param_card LQPARAM 1 1000.0\n"
+                 "set param_card MASS 9000005 1000.0\n")
+    cards = _template_cards(tmp_path, proc=PROC_ORDER_AFTER_DECAY,
+                            run_edit=_filled, customize=customize)
+    args = dict(process_name="MyProc", cards_dir=str(cards),
+                genproductions_dir=str(tmp_path / "genproductions"),
+                scram_arch="el8_amd64_gcc10", build_dir=str(tmp_path / "build"))
+    before = sorted(tmp_path.rglob("*"))
+    out = GridpackBuildTool(base_directory=str(tmp_path)).execute(**args)
+    assert out.startswith("Error") and "Coupling order after a decay" in out, out
+    assert "to the decay `S1m13* > u~ e+` only" in out, out
+    assert ("`generate p p > S1m13 S1m13* QCD=2, (S1m13 > u e-), (S1m13* > u~ e+)`"
+            in out), out
+    assert "NP=0" in out and "allow_orders_after_decay=True" in out
+    assert "Nothing was copied" in out
+    assert sorted(tmp_path.rglob("*")) == before, "a refused call wrote files"
+
+    r = json.loads(GridpackBuildTool(base_directory=str(tmp_path)).execute(
+        **dict(args, allow_orders_after_decay=True)))
+    assert r["status"] == "ok", r
+    assert any(w.startswith("allow_orders_after_decay=True") for w in r["warnings"])
+
+    # Orders on the production and inside the decays' parentheses pass.
+    _template_cards(tmp_path, proc=PROC_DECAYED, run_edit=_filled, customize=customize)
+    r = json.loads(GridpackBuildTool(base_directory=str(tmp_path)).execute(
+        **dict(args, rebuild=True)))
+    assert r["status"] == "ok", r
+    assert not any("allow_orders_after_decay" in w for w in r.get("warnings", []))
+    print("[OK] test_tool_refuses_orders_after_a_decay")
+
+
 def test_poll_after_grows_with_the_run():
     """A quarter of the time so far, within the floor and the ceiling."""
     assert _poll_after(None, 60, 600) == 60
@@ -1570,6 +1613,7 @@ def main():
         test_mmnl_without_leptons_is_found,
         test_tool_refuses_cards_that_cannot_integrate,
         test_zero_cross_section_names_the_cut,
+        test_tool_refuses_orders_after_a_decay,
     ]
 
     print("=" * 70)

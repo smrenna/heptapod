@@ -35,6 +35,7 @@ from orchestral.tools.base.tool import BaseTool
 from orchestral.tools.base.field_utils import RuntimeField, StateField
 
 from tools.background import has_exited
+from tools.mg5.process_orders import ADVICE, corrected_line, describe
 from tools.cms_container import CMS_COMMON, container_command
 from tools.gridpack_records import os_generation
 from tools.run_periods import RUN_PERIODS, describe_run_periods, resolve_run_period
@@ -1205,6 +1206,10 @@ class GridpackBuildTool(BaseTool):
         the run card or customizecards (N_EVENTS, LQMASS), or mmnl > 0 when
         no process line has a lepton or neutrino (MG5 then rejects every
         event); a failed build's answer names the same causes;
+      * refuses a proc card that writes a coupling order after a decay's
+        closing parenthesis (`p p > X X~, (X > a b), (X~ > a~ b~) QCD=2`):
+        MG5 gives it to that decay, or drops it, and generates the
+        production with orders it picks itself;
       * refuses a card the script would skip: it reads each card under one
         fixed name (<process_name>_customizecards.dat, not
         _customize_card.dat), and a misnamed one is ignored without a word;
@@ -1301,6 +1306,13 @@ class GridpackBuildTool(BaseTool):
         "and the proc card names no lepton or neutrino. MG5 applies that cut "
         "to all leptons and neutrinos together, so with none every event "
         "fails. Only for a model whose leptons have other names: leave False.",
+    )
+    allow_orders_after_decay: bool = RuntimeField(
+        default=False,
+        description="Build although a process line of the proc card writes a "
+        "coupling order after a decay's closing parenthesis. MG5 gives such an "
+        "order to that decay (or drops it), not to the production. Only when "
+        "the decay is what you mean to restrict: leave False.",
     )
     rebuild: bool = RuntimeField(
         default=False,
@@ -1613,6 +1625,24 @@ class GridpackBuildTool(BaseTool):
                            "allow_mmnl_without_leptons=True.")
         if mmnl_error:
             warnings.append("allow_mmnl_without_leptons=True: " + mmnl_error)
+        proc_lines = [ln for ln in (_read_card(cards_src, self.process_name,
+                                               "proc_card.dat") or "").splitlines()
+                      if re.match(r"\s*(generate|add\s+process)\s", ln, re.I)]
+        moved = [ln for ln in proc_lines if describe(ln)]
+        if moved and not self.allow_orders_after_decay:
+            return self.format_error(
+                error="Coupling order after a decay",
+                reason=" ".join(describe(ln) for ln in moved),
+                context="Nothing was copied or written.",
+                suggestion=ADVICE + " In this card: " + "; ".join(
+                    f"`{corrected_line(ln)}`" for ln in moved) + ". Check the "
+                    "line with ValidateProcess, which lists each subprocess "
+                    "with its diagrams, and call again. If the decay is what "
+                    "you mean to restrict, call again with "
+                    "allow_orders_after_decay=True.")
+        if moved:
+            warnings.append("allow_orders_after_decay=True: " + " ".join(
+                describe(ln) for ln in moved))
 
         # --- proc card: does it import a model by absolute path? ----------
         proc_card = os.path.join(cards_src, required[0])

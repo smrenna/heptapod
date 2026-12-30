@@ -20,6 +20,8 @@ from orchestral.tools.base.field_utils import RuntimeField, StateField
 from .mg5 import (
     _resolve_mg5_exec, _classify_mg5_log, _distill_mg5_log, _ANSI_RE,
 )
+from .process_orders import (
+    ADVICE, corrected_line, describe, order_report, unbounded_note)
 
 # "Total: N processes with M diagrams" (the symbolic-stage summary MG5 prints
 # after `generate`/`output`). Also the per-subprocess "Process ...: K diagrams".
@@ -87,8 +89,21 @@ class ValidateProcessTool(BaseTool):
     copy in the call's temporary directory; the model is not changed, and
     model_note says so.
 
-    Output (JSON): {valid, n_subprocesses, total_diagrams,
-    error/reason/suggestion (on failure), distilled_log}.
+    A coupling order written after the closing parenthesis of a decay
+    (`p p > X X~, (X > a b), (X~ > a~ b~) QCD=2`) is refused before MG5 runs:
+    MG5 gives it to that decay, or drops it after a decay chain with its own
+    decays, and generates the production with orders it picks itself. The
+    answer gives the line with the orders moved to the production
+    (allow_orders_after_decay=True checks the line as written). When the
+    production bounds some of the model's orders, production_orders_unbounded
+    names the rest, which MG5 leaves free.
+
+    Output (JSON): {valid, n_subprocesses, total_diagrams, subprocesses
+    (each production and decay subprocess MG5 tried, with its diagram count),
+    orders_chosen_by_mg5 and orders_note (when MG5 picked the production's
+    WEIGHTED order itself), production_orders_unbounded and unbounded_note,
+    error/reason/suggestion (on failure),
+    distilled_log}.
     """
     # --------------------------- Runtime fields --------------------------- #
     process: str = RuntimeField(
@@ -96,6 +111,12 @@ class ValidateProcessTool(BaseTool):
     model: str = RuntimeField(
         default="MSSM_SLHA2",
         description="Model to import (bare stock name like 'MSSM_SLHA2'/'sm', or a sandbox-relative UFO path).")
+    allow_orders_after_decay: bool = RuntimeField(
+        default=False,
+        description="Check a line that writes a coupling order after a decay's "
+        "closing parenthesis as written. MG5 gives such an order to that decay "
+        "(or drops it), not to the production. Only when the decay is what you "
+        "mean to restrict: leave False.")
     # ---------------------------------------------------------------------- #
 
     # ---------------------------- State fields ---------------------------- #
@@ -182,6 +203,22 @@ class ValidateProcessTool(BaseTool):
             return self.format_error(error="Dependency Missing", reason=str(e),
                                      suggestion="Pass a valid mg5_path pointing to MG5_aMC_v*/")
 
+        # Before anything is written: orders MG5 would move off the production.
+        raw = [l for l in str(self.process).splitlines() if l.strip()]
+        moved = [l for l in raw if describe(l)]
+        if moved and not self.allow_orders_after_decay:
+            return json.dumps({
+                "valid": False,
+                "error": "Coupling Order After A Decay",
+                "reason": " ".join(describe(l) for l in moved),
+                "suggestion": ADVICE + " Or, if the decay is what you mean to "
+                              "restrict, call again with allow_orders_after_decay=True.",
+                # Only the placement is fixed: QCD=2 on the production still
+                # leaves the model's other orders free (see unbounded_note).
+                "orders_moved_to_production": "\n".join(corrected_line(l) or l for l in raw),
+                "context": "MG5 was not run; nothing was written.",
+            }, separators=(",", ":"), ensure_ascii=False)
+
         work = tempfile.mkdtemp(prefix="validate_", dir=self.base_directory)
 
         def attempt(tag: str, model: Optional[str] = None, first=None):
@@ -258,6 +295,7 @@ class ValidateProcessTool(BaseTool):
                 "valid": True,
                 "n_subprocesses": n_sub,
                 "total_diagrams": total_diag,
+                **order_report(logtxt),
                 "note": ("Process compiles. This is a SYMBOLIC check only — no "
                          "events or cross-section. Run MadGraphFromRunCard to "
                          "generate, then confirm its echoed spectrum_bsm matches "
@@ -265,7 +303,12 @@ class ValidateProcessTool(BaseTool):
             }
             if model_note:
                 result["model_note"] = model_note
+            if "orders_chosen_by_mg5" not in result:
+                result.update(unbounded_note(raw, self._model_dir()) or {})
             warnings = []
+            if moved:
+                warnings.append("allow_orders_after_decay=True: " + " ".join(
+                    describe(l) for l in moved))
             if total_diag == 0:
                 warnings.append(
                     "0 diagrams: the process/decay is EMPTY in this model even "
