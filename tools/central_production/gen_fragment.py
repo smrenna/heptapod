@@ -285,7 +285,9 @@ class GenFragmentTool(BaseTool):
     gridpack: Optional[str] = RuntimeField(
         default=None,
         description="A gridpack tarball (absolute, or relative to "
-        "base_directory) to shower with Pythia 8 through ExternalLHEProducer.")
+        "base_directory) to shower with Pythia 8 through ExternalLHEProducer. "
+        "One under base_directory must exist; one elsewhere (e.g. /cvmfs) that "
+        "is not visible here is accepted with a warning.")
     lhe_scheme: str = RuntimeField(
         default="plain",
         description="With a gridpack: 'plain' (MadGraph LO, no jet matching) "
@@ -367,6 +369,18 @@ class GenFragmentTool(BaseTool):
         if self.gridpack and not self.mcm_prepid:
             gridpack = os.path.abspath(self.gridpack if os.path.isabs(self.gridpack)
                                        else os.path.join(self.base_directory, self.gridpack))
+            if not os.path.isfile(gridpack) and self._resolve(gridpack) is not None:
+                # Under the work area nothing else can make it appear: the
+                # jobs get it from here (transfer_input_files) or not at all.
+                return self.format_error(
+                    error="Gridpack not found",
+                    reason=f"{gridpack} does not exist.",
+                    context="Nothing was written. A gridpack is the tarball "
+                            "GridpackBuildTool reports when its build has "
+                            "finished (expected_tarball, in the genproductions "
+                            "tree), and GridpackTestEventsTool's record names it.",
+                    suggestion="Build and test the gridpack first, then pass the "
+                               "tarball path those tools reported.")
             if not os.path.isfile(gridpack):
                 warnings.append(
                     f"gridpack {gridpack} does not exist here, so it was not checked "

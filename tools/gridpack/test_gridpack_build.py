@@ -902,6 +902,35 @@ def test_tool_refuses_a_wrong_output_name_before_writing(tmp_path: Path):
     print("[OK] test_tool_refuses_a_wrong_output_name_before_writing")
 
 
+def test_tool_refuses_cards_without_the_process_prefix(tmp_path: Path):
+    """The run-5 case: proc_card.dat and run_card.dat, no MyProc_ prefix.
+
+    It used to answer "ok" with warnings, after copying the cards into the
+    genproductions tree and writing the build script.
+    """
+    _fake_genproductions(tmp_path)
+    cards = tmp_path / "work" / "cards"
+    cards.mkdir(parents=True)
+    (cards / "proc_card.dat").write_text(PROC_CARD_BARE_MODEL)
+    (cards / "run_card.dat").write_text("10000 = nevents\n")
+    before = sorted(tmp_path.rglob("*"))
+    args = dict(process_name="MyProc", cards_dir=str(cards),
+                genproductions_dir=str(tmp_path / "genproductions"),
+                scram_arch="el8_amd64_gcc10", build_dir=str(tmp_path / "build"))
+    out = GridpackBuildTool(base_directory=str(tmp_path)).execute(**args)
+    assert out.startswith("Error") and "Required card missing" in out, out
+    assert "MyProc_proc_card.dat or MyProc_run_card.dat" in out, out
+    assert "proc_card.dat, run_card.dat" in out and "Nothing was copied" in out
+    assert sorted(tmp_path.rglob("*")) == before, "a refused call wrote files"
+
+    # A proc card alone is not enough either: the script stops without the
+    # run card.
+    (cards / "proc_card.dat").rename(cards / "MyProc_proc_card.dat")
+    out = GridpackBuildTool(base_directory=str(tmp_path)).execute(**args)
+    assert "No MyProc_run_card.dat in" in out, out
+    print("[OK] test_tool_refuses_cards_without_the_process_prefix")
+
+
 def test_param_card_parsing():
     built = _parse_slha(BUILT_PARAM_CARD)
     assert built[("lqparam", (1,))] == (650.0, "MS1")
@@ -1391,6 +1420,7 @@ def main():
         test_relative_carddir,
         test_customizecards_forbidden_literal,
         test_tool_refuses_a_wrong_output_name_before_writing,
+        test_tool_refuses_cards_without_the_process_prefix,
         test_zero_cross_section_build_is_failed,
         test_good_build_is_ok,
         test_tool_rejects_forbidden_literal,

@@ -1083,6 +1083,8 @@ class GridpackBuildTool(BaseTool):
       * refuses to start next to an earlier build of the process (its process
         directory stops the script, its tarball would be overwritten) and,
         with rebuild=True, moves that build aside instead of deleting it;
+      * refuses a cards directory without <process_name>_proc_card.dat and
+        <process_name>_run_card.dat, the two the script stops without;
       * refuses a card the script would skip: it reads each card under one
         fixed name (<process_name>_customizecards.dat, not
         _customize_card.dat), and a misnamed one is ignored without a word;
@@ -1442,27 +1444,39 @@ class GridpackBuildTool(BaseTool):
                 reason=card_error,
             )
 
+        # --- the two cards gridpack_generation.sh stops without ------------
+        required = [f"{self.process_name}_{s}" for s in ("proc_card.dat", "run_card.dat")]
+        absent = [n for n in required if not os.path.isfile(os.path.join(cards_src, n))]
+        if absent:
+            try:
+                present = sorted(f for f in os.listdir(cards_src)
+                                 if os.path.isfile(os.path.join(cards_src, f)))
+            except OSError:
+                present = []
+            return self.format_error(
+                error="Required card missing",
+                reason=f"No {' or '.join(absent)} in {cards_src}; "
+                       "gridpack_generation.sh stops without it.",
+                context=(f"The directory holds: {', '.join(present) or 'nothing'}. "
+                         "Nothing was copied or written."),
+                suggestion=f"Name every card <process_name>_<card>, here "
+                           f"{required[0]}, {required[1]} and "
+                           f"{self.process_name}_customizecards.dat, and call again.")
+
         # --- proc card: does it import a model by absolute path? ----------
-        proc_card = os.path.join(cards_src, f"{self.process_name}_proc_card.dat")
-        model_path = None
-        if os.path.isfile(proc_card):
-            with open(proc_card, errors="replace") as fh:
-                proc_text = fh.read()
-            output_error = _check_output_name(proc_text, self.process_name)
-            if output_error:
-                return self.format_error(
-                    error="proc card output does not match process_name",
-                    reason=output_error,
-                    context="Nothing was written.",
-                    suggestion=f"End {os.path.basename(proc_card)} with "
-                               f"`output {self.process_name} -nojpeg` and call "
-                               "again.")
-            model_path = _proc_card_model_path(proc_text)
-        else:
-            warnings.append(
-                f"No {os.path.basename(proc_card)} in the cards directory -- "
-                "the build will fail unless the name matches process_name."
-            )
+        proc_card = os.path.join(cards_src, required[0])
+        with open(proc_card, errors="replace") as fh:
+            proc_text = fh.read()
+        output_error = _check_output_name(proc_text, self.process_name)
+        if output_error:
+            return self.format_error(
+                error="proc card output does not match process_name",
+                reason=output_error,
+                context="Nothing was written.",
+                suggestion=f"End {os.path.basename(proc_card)} with "
+                           f"`output {self.process_name} -nojpeg` and call "
+                           "again.")
+        model_path = _proc_card_model_path(proc_text)
 
         # --- MASS lines MG5 would leave at the model default --------------
         mass_fix_lines: List[str] = []

@@ -101,10 +101,19 @@ def test_tool_writes_and_fetches():
             assert r["generator"] == "Pythia8ConcurrentGeneratorFilter"
             assert (Path(d) / "frag/qcd_cff.py").read_text() == r["text"]
 
-            r = json.loads(tool.execute(output_path="frag/gp_cff.py", gridpack="gp.tar.xz"))
+            # A gridpack under the work area that is not there is refused (run 5
+            # wrote a fragment for a tarball no build had made).
+            out = tool.execute(output_path="frag/gp_cff.py", gridpack="gp.tar.xz")
+            assert out.startswith("Error: Gridpack not found"), out
+            assert "Nothing was written" in out
+            assert not (Path(d) / "frag/gp_cff.py").exists()
+            # Once it exists the fragment is written (untested here).
+            (Path(d) / "gp.tar.xz").write_bytes(b"x")
+            r = json.loads(tool.execute(output_path="frag/gp_cff.py", gridpack="gp.tar.xz",
+                                        untested_gridpack=True))
             assert r["lhe"] is True
             assert json.dumps(str(Path(d) / "gp.tar.xz")) in r["text"]     # anchored, absolute
-            assert any("does not exist" in w for w in r["warnings"])     # not here yet
+            assert r["warnings"][0].startswith("untested_gridpack=True")
 
             r = json.loads(tool.execute(output_path="frag/off_cff.py",
                                         mcm_prepid="TOP-Run3Summer22EEwmLHEGS-00001"))
