@@ -189,7 +189,10 @@ class NanoAODToJSONLTool(BaseTool):
         collections: optional {jsonl_name: NanoAOD prefix}; default electrons,
             muons, photons, jets.
         gen_output_path: optional second JSONL for the generator particles.
-        max_events: optional cap on events converted.
+        max_events: optional cap on events converted; 0, -1 or nothing
+            converts all. Inputs are checked before anything is written: each needs
+            an Events tree of flat NanoAOD (and GenPart with gen_output_path),
+            and together they must hold an event.
         chunk_size: events read per batch (memory bound), default 5000.
     """
 
@@ -214,7 +217,8 @@ class NanoAODToJSONLTool(BaseTool):
         "(hard-process) copy's mass: at LPC 395 distinct values in 10 000 "
         "events, against 9656 for the last copy.")
     max_events: Optional[int] = RuntimeField(
-        default=None, description="Stop after this many events.")
+        default=None, description="Stop after this many events. Leave it out, "
+        "or give 0 or -1, to convert every event.")
     chunk_size: int = RuntimeField(
         default=5000, description="Events read from the file per batch.")
     # ================================================================ #
@@ -247,6 +251,17 @@ class NanoAODToJSONLTool(BaseTool):
         if self.chunk_size < 1:
             return self.format_error(
                 error="Bad chunk_size", reason="chunk_size must be >= 1.")
+        # 0 and -1 mean every event, as agents expect (CMSSW's maxEvents
+        # uses -1): the 2026-12-30 run passed max_events=0 for "all", got
+        # n_events 0 from 40 files, and took it for a path problem.
+        if self.max_events in (0, -1):
+            self.max_events = None
+        elif self.max_events is not None and self.max_events < -1:
+            return self.format_error(
+                error="Bad max_events",
+                reason=f"max_events={self.max_events}: give the number of events "
+                       "to stop after, or 0, -1 or nothing for all of them.",
+                context="Nothing was written.")
         out = self._resolve(self.output_path)
         if out is None:
             return self.format_error(
@@ -291,23 +306,48 @@ class NanoAODToJSONLTool(BaseTool):
         wanted += ["MET_pt", "MET_phi", "run", "luminosityBlock", "event"]
         if gen_out:
             wanted += [f"GenPart_{k}" for k in _KINEMATICS + _GEN_INT]
-            # Before anything is written: every file must have GenPart.
-            for path in inputs:
-                try:
-                    with uproot.open(path) as rf:
-                        has_gen = ("Events" in rf
-                                   and "GenPart_pt" in rf["Events"].keys())
-                except Exception as e:  # noqa: BLE001
-                    return self.format_error(
-                        error="NanoAOD read failed",
-                        reason=f"{os.path.basename(path)}: {type(e).__name__}: {e}")
-                if not has_gen:
-                    return self.format_error(
-                        error="No generator particles",
-                        reason=f"{os.path.basename(path)} has no GenPart_pt branch "
-                               "(data, or a NanoAOD made without gen content).",
-                        context="Nothing was written.",
-                        suggestion="Call again without gen_output_path.")
+
+        # Before anything is written: every file is flat NanoAOD with an
+        # Events tree (and GenPart when asked for), and they hold events.
+        n_entries = 0
+        for path in inputs:
+            name = os.path.basename(path)
+            try:
+                with uproot.open(path) as rf:
+                    if "Events" not in rf:
+                        return self.format_error(
+                            error="No Events tree",
+                            reason=f"{name} has no `Events` tree.",
+                            context="Nothing was written.")
+                    tree = rf["Events"]
+                    have = set(tree.keys())
+                    entries = int(tree.num_entries)
+            except Exception as e:  # noqa: BLE001
+                return self.format_error(
+                    error="NanoAOD read failed",
+                    reason=f"{name}: {type(e).__name__}: {e}",
+                    context="Nothing was written.")
+            if not any(f"{p}_pt" in have for p in collections.values()):
+                return self.format_error(
+                    error="Not flat NanoAOD",
+                    reason=f"{name} has no Electron_pt/Jet_pt/... branches; it "
+                           "looks like EDM-wrapped NANOEDMAODSIM.",
+                    context="Nothing was written.",
+                    suggestion="Re-make with --eventcontent NANOAODSIM.")
+            if gen_out and "GenPart_pt" not in have:
+                return self.format_error(
+                    error="No generator particles",
+                    reason=f"{name} has no GenPart_pt branch "
+                           "(data, or a NanoAOD made without gen content).",
+                    context="Nothing was written.",
+                    suggestion="Call again without gen_output_path.")
+            n_entries += entries
+        if n_entries == 0:
+            return self.format_error(
+                error="No events in the input",
+                reason=f"The Events trees of all {len(inputs)} file(s) are empty.",
+                context="Nothing was written.",
+                suggestion="Check the jobs that made them (CondorJobStatusTool).")
 
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
         if gen_out:
@@ -323,24 +363,8 @@ class NanoAODToJSONLTool(BaseTool):
             with open(out, "w") as fh:
                 for path in inputs:
                     with uproot.open(path) as rf:
-                        if "Events" not in rf:
-                            return self.format_error(
-                                error="No Events tree",
-                                reason=f"{os.path.basename(path)} has no "
-                                       "`Events` tree.")
                         tree = rf["Events"]
-                        have = set(tree.keys())
-                        if not any(f"{p}_pt" in have
-                                   for p in collections.values()):
-                            return self.format_error(
-                                error="Not flat NanoAOD",
-                                reason=f"{os.path.basename(path)} has no "
-                                       "Electron_pt/Jet_pt/... branches; it "
-                                       "looks like EDM-wrapped "
-                                       "NANOEDMAODSIM.",
-                                suggestion="Re-make with --eventcontent "
-                                           "NANOAODSIM.")
-                        use = [b for b in wanted if b in have]
+                        use = [b for b in wanted if b in set(tree.keys())]
                         for batch in tree.iterate(
                                 use, step_size=self.chunk_size,
                                 library="np"):

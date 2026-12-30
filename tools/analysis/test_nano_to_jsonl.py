@@ -93,7 +93,8 @@ def _write_nano(path, events, lumi=1, flat=True):
              for k, v in branches.items()}
     with uproot.recreate(path) as f:
         f.mktree("Events", types)  # a real TTree (a bare dict makes an RNTuple)
-        f["Events"].extend(branches)
+        if n:                      # no events: the tree is left empty
+            f["Events"].extend(branches)
 
 
 def test_tool_converts_file_and_counts():
@@ -144,7 +145,35 @@ def test_tool_rejects_edm_wrapped_file():
         out = NanoAODToJSONLTool(base_directory=tmp).execute(
             input_files=["edm.root"], output_path="ev.jsonl")
         assert out.startswith("Error:") and "NANOAODSIM" in out
+        assert not Path(tmp, "ev.jsonl").exists()      # refused before writing
     print("[OK] test_tool_rejects_edm_wrapped_file")
+
+
+def test_tool_max_events_zero_is_all_and_empty_input_refused():
+    """max_events 0 and -1 mean all events: the 2026-12-30 run passed 0 for
+    "all" and got n_events 0 from 40 files. Empty inputs are refused, before
+    anything is written."""
+    if not HAVE_UPROOT:
+        print("[SKIP] test_tool_max_events_zero_is_all_and_empty_input_refused (no uproot)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        _write_nano(Path(tmp, "a.root"), [([10.0], 1, 1), ([11.0], 1, 2)])
+        t = NanoAODToJSONLTool(base_directory=tmp)
+        for every in (0, -1):
+            res = json.loads(t.execute(input_files=["a.root"], output_path="all.jsonl",
+                                       max_events=every))
+            assert res["status"] == "ok" and res["n_events"] == 2, res
+        out = t.execute(input_files=["a.root"], output_path="ev.jsonl", max_events=-2)
+        assert out.startswith("Error:") and "Bad max_events" in out, out
+        assert not Path(tmp, "ev.jsonl").exists()
+        _write_nano(Path(tmp, "empty.root"), [])
+        out = t.execute(input_files=["empty.root"], output_path="ev.jsonl")
+        assert out.startswith("Error:") and "No events in the input" in out, out
+        assert not Path(tmp, "ev.jsonl").exists()
+        # One empty file among others is fine.
+        res = json.loads(t.execute(input_files=["empty.root", "a.root"], output_path="ev.jsonl"))
+        assert res["status"] == "ok" and res["n_events"] == 2, res
+    print("[OK] test_tool_max_events_zero_is_all_and_empty_input_refused")
 
 
 def test_tool_rejects_bad_inputs():
@@ -313,6 +342,7 @@ def main():
         test_tool_converts_file_and_counts,
         test_tool_max_events_and_multiple_files_and_duplicates,
         test_tool_rejects_edm_wrapped_file,
+        test_tool_max_events_zero_is_all_and_empty_input_refused,
         test_tool_rejects_bad_inputs,
         test_lq_chain_through_the_analysis_tools,
         test_mass_summary,
