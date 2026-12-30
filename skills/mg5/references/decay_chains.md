@@ -96,18 +96,66 @@ The MadSpin card lets you specify `decay t > b w+, w+ > l+ vl` etc.
 
 ## Useful order constraints
 
+From MG5 2.9.18's `generate` help and its parser (`madgraph_interface.py`):
+"`==` request exactly that number of coupling while `=` is interpreted as
+`<=`", and it prints "Interpreting 'NP=4' as 'NP<=4'" when it does.
+
 | Syntax | Meaning |
 |---|---|
-| `NP=N`           | EXACTLY N NP-tagged vertices (use this) |
-| `NP^2==N`        | Squared-amp order: cross-section ∝ coupling^2N |
-| `NP<=N`          | At most N NP-tagged vertices |
-| `QED=2`          | Exactly 2 QED-tagged vertices |
-| `/ z h a`        | Forbid Z, H, photon as intermediate |
-| `$$ z h`         | Allow but no s-channel propagation through these |
-| `$ z h`          | Forbid s-channel through these |
-| `$$$ z h`        | Forbid only the on-shell part |
+| `NP=N`           | At most N NP-tagged vertices (`NP=0`: none) |
+| `NP==N`          | Exactly N |
+| `NP<=N`          | At most N |
+| `NP>N`           | More than N |
+| `NP^2==N`        | Squared-amplitude order: the interference term with coupling^N |
+| `/ z h a`        | No Z, H or photon as a propagator anywhere (s- or t-channel) |
+| `$$ z h`         | No Z or H in an s-channel |
+| `$ z h`          | No on-shell Z or H in an s-channel |
 
-Precedence: explicit `=` constraints > `<=` constraints. Combine with comma to chain.
+## Where coupling orders go in a decay chain
+
+MG5 (`extract_decay_chain_process`) reads a decay-chain line piece by piece:
+the production is the text before the first comma, each decay the text up to
+the next comma or closing parenthesis.
+
+- A one-step decay in parentheses, `(A > b c)`, has them removed, so what
+  follows belongs to it: `(t~ > b~ w-) QCD=0` gives "Trying process:
+  t~ > b~ w- QCD=0".
+- After a decay chain with its own decays, `(t~ > b~ w-, w- > e- ve~) QCD=0`,
+  the text up to the next comma is dropped: no process gets QCD=0.
+- Orders after `@N` are the whole process's: `... @1 QCD=0` reaches the
+  production and every decay.
+- With no order on the production MG5 picks the lowest `WEIGHTED` it finds
+  ("Trying coupling order WEIGHTED<=2: WEIGTHED IS NP+QCD+2*QED"). A
+  new-physics order with hierarchy 1 weighs as much as QCD, so two NP vertices
+  (a t-channel exchange in pair production) pass with two QCD ones.
+
+Checked on LPC with MG5 2.9.18 on 2026-12-30 (heptapod's fixtures in
+`tools/mg5/test_files/logs/mg5_2_9_18_order_placement.txt`). Diagram counts
+for the CMS S1 leptoquark UFO (`LO_LQ_S1_runningPtclWidth`, unrestricted,
+default `p`), `p p > S1m13 S1m13*, (S1m13 > u e-), (S1m13* > u~ e+)` with the
+production written as:
+
+| Production | Diagrams | `u u~` | `u c~` |
+|---|---|---|---|
+| `p p > S1m13 S1m13*` (MG5 picks `WEIGHTED<=2`) | 34 | 4 | 3 |
+| `p p > S1m13 S1m13* QCD=2` | 34 | 4 | 3 |
+| `p p > S1m13 S1m13* NP=0` | 10 | 1 | — |
+| `p p > S1m13 S1m13* / e+ e- mu+ mu- ta+ ta- ve vm vt ve~ vm~ vt~` | 10 | 1 | — |
+| `p p > S1m13 S1m13* $$ e+ e- mu+ mu- ta+ ta-` | 34 | 4 | 3 |
+
+`u u~` has the s-channel gluon and three lepton exchanges; `u c~` only lepton
+exchanges, through Yukawa couplings MG5 keeps because the model has no
+`restrict_default.dat`. Setting them to zero in the customizecards zeroes
+those subprocesses but leaves them in the matrix element; a restriction card
+(`import model <UFO>-<name>`) removes them. With one leaving only yRR(1,1),
+`u c~` is gone and `u u~` has 2 diagrams (gluon and electron exchange): a
+restriction does not remove a t-channel exchange whose coupling is not zero.
+
+CMS's `S1LQ_TLTL_proc_card.dat` writes `... (top2 > bottom Wboson2, (Wboson2 >
+l3 nu3)) QCD=2 QED=2 NP>0 @0`. On its filled copy
+(`LQ_Cards/TLTL/ele/L/S1LQ_TLTL_ele_M-500_yukL-0pt01`) MG5 printed "Trying
+coupling order WEIGHTED<=4" and all 60 subprocesses it tried were
+`WEIGHTED<=4`: the three orders were dropped.
 
 ## Useful diagnostic: inspect the diagram set
 

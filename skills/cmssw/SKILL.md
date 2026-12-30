@@ -74,7 +74,9 @@ parameters, `_customizecards.dat`: the script skips a card under any other
 name without a message (pitfall P10), so the tool refuses one. It also refuses
 cards that cannot integrate (pitfall P11): a template's placeholder left in
 (`N_EVENTS`, `LQMASS`), or a run card with `mmnl > 0` when no lepton or
-neutrino comes out of MG5, which rejects every event. A finished build
+neutrino comes out of MG5, which rejects every event, and a proc card that
+writes a coupling order after a decay's parenthesis (pitfall P12), which MG5
+gives to that decay or drops. A finished build
 reports `params_check`: the tarball's param_card compared with every `set
 param_card` line, plus `expect_params` if given, and the mass and width of each
 BSM particle. A mismatch is the first warning, `BUILD DOES NOT MATCH THE

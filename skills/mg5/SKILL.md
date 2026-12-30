@@ -1,7 +1,7 @@
 ---
 name: mg5
 bundle: mg5
-description: Generate events with MadGraph5 from a UFO model — decay chains, widths, order constraints, and reading the errors it actually prints. Use whenever the user mentions MadGraph, MG5, mg5_aMC, `import model`, `generate`, `compute_widths`, MadSpin, LHE output, or BSM event generation. Also use proactively before writing a `.mg5` command card from scratch — cascade syntax and width handling both have failure modes that produce plausible-looking but wrong events.
+description: Generate events with MadGraph5 from a UFO model — decay chains, widths, order constraints, and reading the errors it actually prints. Use whenever the user mentions MadGraph, MG5, mg5_aMC, `import model`, `generate`, `compute_widths`, MadSpin, LHE output, or BSM event generation. Also use proactively before writing a `.mg5` command card or a proc card from scratch — cascade syntax, coupling orders on a decay chain (`QCD=2`, `NP=0` and where they go), excluding t-channel diagrams, and width handling all have failure modes that produce plausible-looking but wrong events.
 ---
 
 # MadGraph5: generating events that are what you asked for
@@ -38,8 +38,10 @@ interaction-order constraint:
 generate ta- > mu- mu- mu- mu+ mu+ NP=4
 ```
 
-`NP=4` selects exactly the cascade topology, counted vertex by vertex: one LFV,
-one $\phi A'A'$, two $A'\bar\mu\mu$ kinetic mixings. It carries the correct
+`NP=4` selects the cascade topology, counted vertex by vertex: one LFV,
+one $\phi A'A'$, two $A'\bar\mu\mu$ kinetic mixings. MG5 reads `NP=4` as
+`NP<=4` (it prints "Interpreting 'NP=4' as 'NP<=4'"); write `NP==4` when
+fewer would also give diagrams. It carries the correct
 spin correlations and Breit–Wigner shapes and writes the full final state.
 
 When multiplicity makes the n-body ME blow up and a chain is unavoidable: group
@@ -105,6 +107,47 @@ squared orders (`QED^2==8`, for single interference terms), diagram filters
 quickly. Restricted runs are components: they do not sum to the coherent rate,
 and dropping a class needs evidence that it is below your precision. See
 `references/many_diagrams.md`.
+
+## Coupling orders on a decay chain go before the first comma
+
+MG5 takes the production from the text **before the first comma**. An order
+written after a decay's closing parenthesis is not the production's: after a
+one-step decay `(X~ > a~ b~) QCD=2` MG5 drops the parentheses and gives `QCD=2`
+to that decay; after a chain with its own decays `(t > b w+, w+ > e+ ve) QCD=2`
+it drops the text. Either way the production is generated with the lowest
+`WEIGHTED` order MG5 finds itself, which keeps every diagram whose couplings
+add up to that weight. Nothing warns.
+
+Seen on LPC with MG5 2.9.18 (2026-12-30): `p p > S1m13 S1m13*, (S1m13 > u e-),
+(S1m13* > u~ e+) QCD=2` printed `Trying process: s1m13* > u~ e+ QCD<=2` and
+built the production at `WEIGHTED<=2`, t-channel lepton exchange included:
+50 diagrams, against 11 with `NP=0` on the production (with b in `p`, as
+the agent had defined it). CMS's own
+`S1LQ_TLTL_proc_card.dat` (LQ_S1 in genproductions) ends its nested chains
+with `QCD=2 QED=2 NP>0 @0`, and MG5 drops all three.
+
+- Write the production's orders right after it:
+  `generate p p > S1m13 S1m13* NP=0, (S1m13 > u e-), (S1m13* > u~ e+)`. Orders
+  for the whole process go after `@N` (`... @1 QCD=2`); a decay's own go
+  inside its parentheses.
+- `=` is `<=` (except `=0`), `==` is exact. A bound on one order leaves the
+  others free: `QCD=2` alone still keeps the diagrams with new-physics
+  couplings (for the S1 pair with MG5's default `p`, which has no b: 34, and
+  10 with `NP=0`).
+- To leave out a t-channel exchange, bound its coupling order (`NP=0`) or
+  forbid the exchanged particles as propagators (`/ e+ e- mu+ mu- ...`, also
+  10). `$$` only removes s-channel propagators: it left all 34.
+- A coupling set to zero in the customizecards still has its diagrams: MG5
+  builds them from the model at `import model`, and only a restriction card
+  removes a zero coupling there. Hence `u c~ > S1 S1*` (lepton exchange
+  through couplings that are zero in the sample) in an unrestricted model.
+
+`ValidateProcess` and `GridpackBuild` refuse an order written after a
+decay's parenthesis (`allow_orders_after_decay` overrides), and
+`ValidateProcess` lists each subprocess with its diagrams,
+`orders_chosen_by_mg5` when MG5 picked the `WEIGHTED` order, and
+`production_orders_unbounded`. Compare the diagram counts with and without
+the bound you mean. Details: `references/decay_chains.md`.
 
 ## When MG5 fails, read the right log
 

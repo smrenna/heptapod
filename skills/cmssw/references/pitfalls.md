@@ -156,6 +156,24 @@ output is `.cmnd`-syntax Pythia8 commands (the same syntax CMSSW's
 than a bare `.cmnd` file). Paste the lines directly into
 `processParameters = cms.vstring(...)`.
 
+### The other way round: MG5 decays it
+
+When the proc card decays the particle (a decay chain, or the explicit final
+state), the LHE holds it as status 2 with its daughters, and Pythia keeps a
+decay the record holds: it never decays that particle again. Give Pythia no
+decay settings for it. In CMSSW they are worse than useless: a setting for a
+particle Pythia does not know stops the job before Pythia reads the LHE
+header (cmsRun, CMSSW_12_4_16, LPC, 2026-12-30: `Pythia 8 did not accept
+"9000005:onMode = off"`). `GenFragmentTool` drops decay settings for a
+particle the gridpack's test events show decayed (`decayed_in_lhe` in the
+test record), with a warning.
+
+Address a particle by its **positive** id: its settings apply to the
+antiparticle too. Pythia reads a line that does not start with a letter or
+digit as a comment, so `-9000005:onMode = off` does nothing, without a word
+(Pythia 8.306: `readString` returned true and the particle was unchanged).
+`GenFragmentTool` rewrites such a line on the positive id, with a warning.
+
 ### The corpus pattern: declare the particle, then its channels
 
 A decay table alone assumes Pythia8 already has correct properties for the
@@ -455,3 +473,34 @@ own), and set `0 = mmnl` when no lepton or neutrino comes out of MG5.
 `GridpackBuildTool` refuses both before it writes anything, and a failed
 build's answer names them. `ValidateProcessTool` cannot catch either: it
 does not read the run card.
+
+
+## P12 — A coupling order written after the decays restricts a decay, or nothing
+
+Seen at LPC (2026-12-30): an agent asked for S1 pairs "without the
+t-channel lepton exchange" wrote
+
+```
+generate p p > S1m13 S1m13*, (S1m13 > u e-), (S1m13* > u~ e+) QCD=2
+```
+
+MG5 gave `QCD=2` to the last decay (`Trying process: s1m13* > u~ e+
+QCD<=2`) and built the production at `WEIGHTED<=2`, which keeps the t-channel
+lepton exchange: 50 diagrams, 11 with `NP=0` (its `p` had the b quarks). The gridpack passed every
+check — the parameters, the 1 TeV peak, the 10 000-event production — and
+was not the sample asked for. CMS's own `S1LQ_TLTL_proc_card.dat` ends its
+nested chains with `QCD=2 QED=2 NP>0 @0`, and MG5 drops all three ("Trying
+coupling order WEIGHTED<=4" on its filled copy).
+
+**Fix**: write the production's orders before the first comma, and bound
+every order you mean — `QCD=2` alone leaves NP free:
+
+```
+generate p p > S1m13 S1m13* NP=0, (S1m13 > u e-), (S1m13* > u~ e+)
+```
+
+`GridpackBuildTool` and `ValidateProcessTool` refuse a proc card with an
+order after a decay's parenthesis (`allow_orders_after_decay` overrides);
+`ValidateProcessTool` lists each subprocess with its diagrams, so a
+`u c~ > S1 S1*` subprocess, which only a lepton exchange makes, shows. The
+`mg5` skill has the placement rules and the diagram counts.
