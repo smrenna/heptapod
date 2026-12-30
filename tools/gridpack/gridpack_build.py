@@ -349,6 +349,122 @@ def _check_customizecards(cards_dir: str, process_name: str) -> Optional[str]:
     )
 
 
+# ---- cards that cannot integrate ------------------------------------------
+# A CMS template card set carries placeholders its makeCards script fills in:
+# cards/production/13p6TeV/LQ_S1/S1LQ_run_card.dat has `N_EVENTS = nevents`,
+# S1LQ_customizecards.dat has `set param_card lqparam ms1 LQMASS`. Copied as
+# they are, MG5 stops at the first one: "InvalidCmd : N_EVENTS can not be
+# mapped to an integer" (LPC, 2026-12-29). genproductions fills in only the
+# $-prefixed ones ($DEFAULT_PDF_SETS).
+_PLACEHOLDER_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$")
+_NOT_PLACEHOLDERS = frozenset({"TRUE", "FALSE", "NONE", "AUTO"})
+# MG5's names for the particles its mmnl cut adds up: the charged leptons and
+# neutrinos, and the multiparticles of them it defines by default.
+_LEPTON_NAMES = frozenset(
+    "e- e+ mu- mu+ ta- ta+ l- l+ ve vm vt ve~ vm~ vt~ vl vl~".split())
+_INVALID_CMD_RE = re.compile(r"InvalidCmd\s*:\s*(\S+) can not be mapped to an? \w+")
+
+
+def _read_card(cards_dir: str, process_name: str, suffix: str) -> Optional[str]:
+    path = os.path.join(cards_dir, f"{process_name}_{suffix}")
+    try:
+        with open(path, errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def _run_card_values(text: str) -> List[Tuple[int, str, str, str]]:
+    """[(line number, value, name, line)] for each `value = name` line."""
+    out = []
+    for i, ln in enumerate((text or "").splitlines(), 1):
+        body = ln.split("!")[0]
+        if body.lstrip().startswith("#") or "=" not in body:
+            continue
+        value, _, name = body.partition("=")
+        if value.strip() and name.strip():
+            out.append((i, value.strip(), name.strip().lower(), ln.strip()))
+    return out
+
+
+def _card_placeholders(cards_dir: str, process_name: str) -> List[str]:
+    """Each run-card value and customizecards `set param_card` value that is
+    a template placeholder (an upper-case name, not $-prefixed)."""
+    out = []
+    run_name = f"{process_name}_run_card.dat"
+    for i, value, _, ln in _run_card_values(_read_card(cards_dir, process_name, "run_card.dat")):
+        if _PLACEHOLDER_RE.match(value) and value not in _NOT_PLACEHOLDERS:
+            out.append(f"{run_name} line {i}: '{ln}'")
+    cc_name = f"{process_name}_customizecards.dat"
+    cc = _read_card(cards_dir, process_name, "customizecards.dat") or ""
+    for i, ln in enumerate(cc.splitlines(), 1):
+        words = ln.split("#")[0].split()
+        if (words[:2] == ["set", "param_card"] and len(words) >= 4
+                and _PLACEHOLDER_RE.match(words[-1])
+                and words[-1] not in _NOT_PLACEHOLDERS):
+            out.append(f"{cc_name} line {i}: '{ln.strip()}'")
+    return out
+
+
+def _mmnl_without_leptons(cards_dir: str, process_name: str) -> Optional[str]:
+    """Why the run card's mmnl cut rejects every event, or None.
+
+    MG5 2.9.18's cuts.f applies `mmnl` (and `mmnlmax`) to the invariant mass
+    of all charged leptons and neutrinos together, whatever the process. With
+    none in the final state that mass is 0, so with mmnl > 0 every phase-space
+    point fails and the survey returns zero. Checked on LPC on 2026-12-29: SM
+    p p > t t~ gives 502 pb with mmnl = 0 and zero with mmnl = 10, and the
+    CMS S1LQ_run_card.dat (mmnl = 10) gave zero for undecayed S1 pairs.
+    None when the proc card names a lepton or neutrino anywhere in a process
+    line, directly or through a multiparticle it defines."""
+    values = {name: (value, ln) for _, value, name, ln in
+              _run_card_values(_read_card(cards_dir, process_name, "run_card.dat"))}
+
+    def number(name, default):
+        try:
+            return float(values[name][0])
+        except (KeyError, ValueError):
+            return default
+    mmnl, mmnlmax = number("mmnl", 0.0), number("mmnlmax", -1.0)
+    if not (mmnl > 0 or mmnlmax >= 0):
+        return None
+    proc = _read_card(cards_dir, process_name, "proc_card.dat") or ""
+    leptonic = set(_LEPTON_NAMES)
+    processes = []
+    for ln in proc.splitlines():
+        words = re.findall(r"[^\s(),]+", ln.split("#")[0].lower())
+        if words[:1] == ["define"] and len(words) >= 3:
+            members = [w for w in words[2:] if w != "="]
+            if leptonic.intersection(members):
+                leptonic.add(words[1])
+        elif words[:1] == ["generate"] or words[:2] == ["add", "process"]:
+            processes.append(words)
+    if not processes or any(leptonic.intersection(w) for w in processes):
+        return None
+    cut = values["mmnl"][1] if mmnl > 0 else values["mmnlmax"][1]
+    return (f"{process_name}_run_card.dat has '{cut}', but no process line of "
+            f"{process_name}_proc_card.dat has a lepton or neutrino. MG5 "
+            "applies mmnl to the invariant mass of all leptons and neutrinos "
+            "together (cuts.f); with none that mass is 0, so every event "
+            "fails and the cross section is zero.")
+
+
+def _zero_xsec_causes(result: Dict[str, Any], log_text: str,
+                      cards_dir: str, process_name: str) -> List[str]:
+    """For a build with no non-zero cross section, what in the cards or the
+    log explains it. [] when the build has one."""
+    if "cross_section_pb" in result:
+        return []
+    causes = [f"Why: MG5 could not read a card value: '{m.group(0)}'."
+              for m in _INVALID_CMD_RE.finditer(log_text or "")]
+    causes += [f"Why: a template placeholder is left in {p}." for p in
+               _card_placeholders(cards_dir, process_name)]
+    mmnl = _mmnl_without_leptons(cards_dir, process_name)
+    if mmnl:
+        causes.append("Why: " + mmnl)
+    return causes
+
+
 # ---- card names: what gridpack_generation.sh reads ------------------------
 # The script reads each card by one fixed name, `$CARDSDIR/${name}_<suffix>`,
 # behind an `if [ -e ... ]`, so a card under any other name is skipped with no
@@ -1085,6 +1201,10 @@ class GridpackBuildTool(BaseTool):
         with rebuild=True, moves that build aside instead of deleting it;
       * refuses a cards directory without <process_name>_proc_card.dat and
         <process_name>_run_card.dat, the two the script stops without;
+      * refuses cards that cannot integrate: a template placeholder left in
+        the run card or customizecards (N_EVENTS, LQMASS), or mmnl > 0 when
+        no process line has a lepton or neutrino (MG5 then rejects every
+        event); a failed build's answer names the same causes;
       * refuses a card the script would skip: it reads each card under one
         fixed name (<process_name>_customizecards.dat, not
         _customize_card.dat), and a misnamed one is ignored without a word;
@@ -1174,6 +1294,13 @@ class GridpackBuildTool(BaseTool):
         "param_card mass <pdg> <value>` to its copy of the cards; it refuses "
         "only when it cannot (cards already inside genproductions) or when "
         "the card sets that MASS entry to another value. Leave False.",
+    )
+    allow_mmnl_without_leptons: bool = RuntimeField(
+        default=False,
+        description="Build although the run card has mmnl > 0 (or mmnlmax >= 0) "
+        "and the proc card names no lepton or neutrino. MG5 applies that cut "
+        "to all leptons and neutrinos together, so with none every event "
+        "fails. Only for a model whose leptons have other names: leave False.",
     )
     rebuild: bool = RuntimeField(
         default=False,
@@ -1462,6 +1589,30 @@ class GridpackBuildTool(BaseTool):
                 suggestion=f"Name every card <process_name>_<card>, here "
                            f"{required[0]}, {required[1]} and "
                            f"{self.process_name}_customizecards.dat, and call again.")
+
+        # --- cards that cannot integrate --------------------------------
+        placeholders = _card_placeholders(cards_src, self.process_name)
+        if placeholders:
+            return self.format_error(
+                error="Template placeholder left in the cards",
+                reason="; ".join(placeholders) + ". A template's makeCards script "
+                       "fills these in; MG5 stops at the first one ('can not be "
+                       "mapped to an integer') and the build has no cross section.",
+                context="Nothing was copied or written.",
+                suggestion="Put the value in each of these lines, and call again.")
+        mmnl_error = _mmnl_without_leptons(cards_src, self.process_name)
+        if mmnl_error and not self.allow_mmnl_without_leptons:
+            return self.format_error(
+                error="Run card cut rejects every event",
+                reason=mmnl_error,
+                context="Nothing was copied or written.",
+                suggestion=f"Set `0 = mmnl` (and `-1 = mmnlmax`) in "
+                           f"{self.process_name}_run_card.dat and call again. If a "
+                           "particle in the process is a lepton or neutrino under "
+                           "another name, call again with "
+                           "allow_mmnl_without_leptons=True.")
+        if mmnl_error:
+            warnings.append("allow_mmnl_without_leptons=True: " + mmnl_error)
 
         # --- proc card: does it import a model by absolute path? ----------
         proc_card = os.path.join(cards_src, required[0])
@@ -1795,9 +1946,11 @@ class GridpackBuildTool(BaseTool):
             elif st["state"] == "finished" and same:
                 result.update(build="finished", executed=True, returncode=st["returncode"])
                 with open(paths["log"], errors="replace") as fh:
-                    result.update(_parse_gridpack_log(fh.read()))
+                    log_text = fh.read()
+                result.update(_parse_gridpack_log(log_text))
                 result.update(self._find_tarball(mg5_dir, arch))
-                failures = _verify_build(result)
+                failures = _verify_build(result) + _zero_xsec_causes(
+                    result, log_text, cards_in_tree, self.process_name)
                 warnings[:0] = failures
                 failures = self._add_params_check(
                     result, cards_in_tree, warnings) + failures
@@ -1844,9 +1997,11 @@ class GridpackBuildTool(BaseTool):
                 result["returncode"] = completed.returncode
                 result["log"] = log_path
                 with open(log_path, errors="replace") as fh:
-                    result.update(_parse_gridpack_log(fh.read()))
+                    log_text = fh.read()
+                result.update(_parse_gridpack_log(log_text))
                 result.update(self._find_tarball(mg5_dir, arch))
-                failures = _verify_build(result)
+                failures = _verify_build(result) + _zero_xsec_causes(
+                    result, log_text, cards_in_tree, self.process_name)
                 warnings[:0] = failures
                 failures = self._add_params_check(
                     result, cards_in_tree, warnings) + failures

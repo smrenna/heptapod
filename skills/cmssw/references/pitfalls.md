@@ -430,3 +430,28 @@ param_card` line. `SummarizeLHE` reports `intermediate_mass_gev`: MadGraph
 writes each intermediate's generated mass in the LHE, so its median is the
 pole mass the sample was made with. `GridpackTestEventsTool` makes those
 events from the tarball and checks the median against `expect_mass`.
+
+## P11 — A CMS template card copied as it is has placeholders, and its `mmnl` cut can reject every event
+
+Seen at LPC (2026-12-29): an agent copied
+`cards/production/13p6TeV/LQ_S1/S1LQ_run_card.dat` for undecayed S1 pairs
+(`generate p p > S1m13 S1m13*`). The first build stopped at
+`InvalidCmd : N_EVENTS can not be mapped to an integer`: the template's
+`makeCards_LQ.py` fills in `N_EVENTS`, and `LQMASS` in
+`S1LQ_customizecards.dat`. With the number filled in, the next two builds
+had a zero cross section. The template sets `10.0 = mmnl`, and MG5 2.9.18's
+`cuts.f` applies `mmnl` to the invariant mass of all charged leptons and
+neutrinos together, whatever the process. With none in the final state that
+mass is 0, so every event fails. The CMS cards decay the leptoquarks in MG5
+to leptons, so the cut passes there.
+
+Checked by hand on LPC: SM `p p > t t~` gives 502 pb with `mmnl = 0` and
+zero with `mmnl = 10`, and the undecayed S1 pairs with the template card
+give 4.0 fb at 1 TeV once `mmnl = 0`.
+
+**Fix**: fill in every placeholder a template's makeCards script would
+(only `$DEFAULT_PDF_SETS` and `$DEFAULT_PDF_MEMBERS` are genproductions'
+own), and set `0 = mmnl` when no lepton or neutrino comes out of MG5.
+`GridpackBuildTool` refuses both before it writes anything, and a failed
+build's answer names them. `ValidateProcessTool` cannot catch either: it
+does not read the run card.

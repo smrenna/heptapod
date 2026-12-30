@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 SCRIPT_PATH = Path(__file__).resolve()
 REPO_ROOT = SCRIPT_PATH.parent.parent.parent
@@ -49,6 +50,8 @@ from tools.gridpack.gridpack_build import (
     _proc_card_output_dirs,
     _check_output_name,
     _relative_carddir,
+    _card_placeholders,
+    _mmnl_without_leptons,
 )
 
 PROC_CARD_LOCAL_MODEL = """
@@ -1118,9 +1121,12 @@ def test_finished_build_reports_a_param_mismatch(tmp_path: Path):
     print("[OK] test_finished_build_reports_a_param_mismatch")
 
 
-def _run_fake_build(tmp_path: Path, xsec: str) -> dict:
+def _run_fake_build(tmp_path: Path, xsec: str, run_card: Optional[str] = None,
+                    **extra) -> dict:
     mg5 = _fake_genproductions(tmp_path)
     cards = _cards(tmp_path)                     # no customizecards: nothing to mismatch
+    if run_card is not None:
+        (cards / "MyProc_run_card.dat").write_text(run_card)
     src = _gridpack_tarball(tmp_path / "prepared.tar.xz", BUILT_PARAM_CARD,
                             padding=1_200_000)
     env = _fake_build_container(tmp_path, mg5, src, xsec=xsec)
@@ -1130,7 +1136,7 @@ def _run_fake_build(tmp_path: Path, xsec: str) -> dict:
         return json.loads(GridpackBuildTool(base_directory=str(tmp_path)).execute(
             process_name="MyProc", cards_dir=str(cards),
             genproductions_dir=str(tmp_path / "genproductions"),
-            scram_arch="el8_amd64_gcc10", run_build=True))
+            scram_arch="el8_amd64_gcc10", run_build=True, **extra))
     finally:
         for k, v in saved.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
@@ -1153,6 +1159,113 @@ def test_good_build_is_ok(tmp_path: Path):
     assert r["status"] == "ok" and r["build_ok"] is True and "verdict" not in r, r
     assert r["cross_section_pb"] == 1.2e-2
     print("[OK] test_good_build_is_ok")
+
+
+# The CMS S1 template cards, unedited, from genproductions a7fbf78a
+# (bin/MadGraph5_aMCatNLO/cards/production/13p6TeV/LQ_S1/, 2026-01-30): the
+# run card has `N_EVENTS = nevents` and `10.0 = mmnl`, the customizecards
+# `LQMASS`. The 2026-12-29 run copied them for undecayed S1 pairs.
+S1LQ_TEMPLATE = FIXTURES / "S1LQ_template"
+PROC_UNDECAYED = """import model LO_LQ_S1_runningPtclWidth
+generate p p > S1m13 S1m13* QCD^2==4 NP^2==0
+output MyProc
+"""
+PROC_DECAYED = """import model LO_LQ_S1_runningPtclWidth
+define p = g u c d s b u~ c~ d~ s~ b~
+generate p p > s1m13 s1m13* QCD=2 QED=0 NP=0, (s1m13 > u e- NP=1), (s1m13* > u~ e+ NP=1)
+output MyProc
+"""
+
+
+def _template_cards(tmp_path: Path, proc: str = PROC_UNDECAYED,
+                    run_edit=lambda t: t, customize: Optional[str] = None) -> Path:
+    d = tmp_path / "work" / "cards" / "MyProc"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "MyProc_proc_card.dat").write_text(proc)
+    (d / "MyProc_run_card.dat").write_text(
+        run_edit((S1LQ_TEMPLATE / "S1LQ_run_card.dat").read_text()))
+    (d / "MyProc_customizecards.dat").write_text(
+        customize if customize is not None
+        else (S1LQ_TEMPLATE / "S1LQ_customizecards.dat").read_text())
+    return d
+
+
+def _filled(text: str) -> str:
+    return text.replace("N_EVENTS\t= nevents", "10000\t= nevents")
+
+
+def test_template_placeholders_are_found(tmp_path: Path):
+    cards = _template_cards(tmp_path)
+    found = _card_placeholders(str(cards), "MyProc")
+    assert found == [
+        "MyProc_run_card.dat line 31: 'N_EVENTS\t= nevents ! Number of unweighted events requested'",
+        "MyProc_customizecards.dat line 1: 'set param_card lqparam ms1 LQMASS'",
+        "MyProc_customizecards.dat line 2: 'set param_card mass 9000005 LQMASS'"], found
+    # $-placeholders are genproductions' own; Auto, True and None are values.
+    cards = _template_cards(tmp_path, run_edit=_filled,
+                            customize="set param_card decay 9000005 AUTO\n"
+                                      "set param_card LQPARAM 1 1000.0\n")
+    assert _card_placeholders(str(cards), "MyProc") == []
+    print("[OK] test_template_placeholders_are_found")
+
+
+def test_mmnl_without_leptons_is_found(tmp_path: Path):
+    cards = _template_cards(tmp_path, run_edit=_filled)
+    why = _mmnl_without_leptons(str(cards), "MyProc")
+    assert why and "'10.0\t= mmnl" in why and "every event" in why, why
+    # Decayed to electrons, or through a defined multiparticle: the cut can pass.
+    for proc in (PROC_DECAYED,
+                 "define lep = e+ e-\ngenerate p p > s1m13 lep s1m13* lep\noutput MyProc\n"):
+        (cards / "MyProc_proc_card.dat").write_text(proc)
+        assert _mmnl_without_leptons(str(cards), "MyProc") is None, proc
+    (cards / "MyProc_proc_card.dat").write_text(PROC_UNDECAYED)
+    no_cut = lambda t: _filled(t).replace("10.0\t= mmnl", "0.0\t= mmnl")
+    cards = _template_cards(tmp_path, run_edit=no_cut)
+    assert _mmnl_without_leptons(str(cards), "MyProc") is None
+    upper = lambda t: no_cut(t).replace("-1.0\t= mmnlmax", "100.0\t= mmnlmax")
+    cards = _template_cards(tmp_path, run_edit=upper)
+    assert "mmnlmax" in _mmnl_without_leptons(str(cards), "MyProc")
+    print("[OK] test_mmnl_without_leptons_is_found")
+
+
+def test_tool_refuses_cards_that_cannot_integrate(tmp_path: Path):
+    """The 2026-12-29 run: the S1LQ template cards for undecayed S1 pairs.
+    Its first build stopped at N_EVENTS, its next two had zero cross section
+    from mmnl = 10."""
+    _fake_genproductions(tmp_path)
+    cards = _template_cards(tmp_path)
+    before = sorted(tmp_path.rglob("*"))
+    args = dict(process_name="MyProc", cards_dir=str(cards),
+                genproductions_dir=str(tmp_path / "genproductions"),
+                scram_arch="el8_amd64_gcc10", build_dir=str(tmp_path / "build"))
+    out = GridpackBuildTool(base_directory=str(tmp_path)).execute(**args)
+    assert out.startswith("Error") and "Template placeholder left" in out, out
+    assert "line 31" in out and "LQMASS" in out and "Nothing was copied" in out
+    assert sorted(tmp_path.rglob("*")) == before, "a refused call wrote files"
+
+    _template_cards(tmp_path, run_edit=_filled,
+                    customize="set param_card LQPARAM 1 1000.0\n"
+                              "set param_card MASS 9000005 1000.0\n")
+    before = sorted(tmp_path.rglob("*"))
+    out = GridpackBuildTool(base_directory=str(tmp_path)).execute(**args)
+    assert "Run card cut rejects every event" in out, out
+    assert "allow_mmnl_without_leptons=True" in out and "0 = mmnl" in out
+    assert sorted(tmp_path.rglob("*")) == before, "a refused call wrote files"
+
+    r = json.loads(GridpackBuildTool(base_directory=str(tmp_path)).execute(
+        **dict(args, allow_mmnl_without_leptons=True)))
+    assert r["status"] == "ok", r
+    assert any(w.startswith("allow_mmnl_without_leptons=True") for w in r["warnings"])
+    print("[OK] test_tool_refuses_cards_that_cannot_integrate")
+
+
+def test_zero_cross_section_names_the_cut(tmp_path: Path):
+    r = _run_fake_build(tmp_path, "0 +- 0", run_card="10.0 = mmnl\n",
+                        allow_mmnl_without_leptons=True)
+    assert r["status"] == "failed", r
+    assert r["warnings"][0].startswith("BUILD LOOKS FAILED")
+    assert r["warnings"][1].startswith("Why: MyProc_run_card.dat has '10.0 = mmnl'"), r["warnings"]
+    print("[OK] test_zero_cross_section_names_the_cut")
 
 
 def test_poll_after_grows_with_the_run():
@@ -1453,6 +1566,10 @@ def main():
         test_genproductions_path_from_config,
         test_release_missing_from_cvmfs_is_refused,
         test_earlier_build_is_moved_aside_not_deleted,
+        test_template_placeholders_are_found,
+        test_mmnl_without_leptons_is_found,
+        test_tool_refuses_cards_that_cannot_integrate,
+        test_zero_cross_section_names_the_cut,
     ]
 
     print("=" * 70)

@@ -151,3 +151,52 @@ def test_tool_reports_the_antiname(tmp_path):
     # A restriction suffix still finds the model's particles.py.
     out = _json.loads(tool.execute(process="generate p p > S1m13 S1m13~", model="models/LQ-full"))
     assert out["did_you_mean"] == {"s1m13~": "S1m13*"}, out
+
+
+# --- A Python 2 UFO is checked through a converted copy ---------------------
+# The refusal is test_files/logs/mg5_2_9_18_py2_ufo.txt (recorded on LPC,
+# 2026-12-18, see test_mg5_py2_ufo.py). The fake MG5 prints it unless the
+# card converts a model first, and then "compiles" the process.
+
+_PY2_LOG = _Path(__file__).parent / "test_files" / "logs" / "mg5_2_9_18_py2_ufo.txt"
+_FAKE_CONVERTING_MG5 = """#!{python}
+import os, sys
+card = open(sys.argv[1]).read()
+open({seen!r}, "a").write(card + "\\n----\\n")
+open({seen!r} + ".env", "a").write(os.environ.get("PYTHONDONTWRITEBYTECODE", "-"))
+if "convert model" not in card:
+    sys.stdout.write(open({log!r}).read())
+    sys.exit(0)
+out = [l.split()[1] for l in card.splitlines() if l.startswith("output ")][0]
+os.makedirs(os.path.join(out, "SubProcesses"))
+print("Total: 1 processes with 10 diagrams")
+"""
+
+
+def test_python2_model_is_checked_through_a_copy(tmp_path):
+    from tools.mg5.validate_process import ValidateProcessTool
+    root = tmp_path / "MG5_fake"
+    (root / "bin").mkdir(parents=True)
+    seen = tmp_path / "cards_seen"
+    exe = root / "bin" / "mg5_aMC"
+    exe.write_text(_FAKE_CONVERTING_MG5.format(
+        python=_sys.executable, log=str(_PY2_LOG), seen=str(seen)))
+    exe.chmod(exe.stat().st_mode | _stat.S_IEXEC)
+    base = tmp_path / "workspace"
+    model = _lq_model(base)
+    before = {p: p.read_bytes() for p in model.rglob("*") if p.is_file()}
+    tool = ValidateProcessTool(mg5_path=str(root), base_directory=str(base))
+    out = _json.loads(tool.execute(process="generate p p > S1m13 S1m13*", model="models/LQ-full"))
+    assert out["valid"] is True and out["total_diagrams"] == 10, out
+    assert "left the model unchanged" in out["model_note"], out
+    first, second = seen.read_text().split("\n----\n")[:2]
+    assert first.splitlines()[0] == f"import model {model}-full"
+    convert, imp = second.splitlines()[:2]
+    copy = convert.split()[2]
+    assert convert == f"convert model {copy}" and imp == f"import model {copy}-full"
+    assert copy.startswith(str(base)) and copy != str(model)
+    # MG5 writes no bytecode into the model, the model is untouched, and the
+    # temporary copy is gone.
+    assert _Path(str(seen) + ".env").read_text() == "11"
+    assert {p: p.read_bytes() for p in model.rglob("*") if p.is_file()} == before
+    assert not _Path(copy).exists() and sorted(p.name for p in base.iterdir()) == ["models"]

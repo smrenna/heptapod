@@ -83,6 +83,10 @@ class ValidateProcessTool(BaseTool):
     they are not needed here — confirm the realized spectrum from the
     MadGraphFromRunCard `spectrum_bsm` echo on the actual generation run.)
 
+    A Python 2 UFO, which this MG5 refuses, is checked through a converted
+    copy in the call's temporary directory; the model is not changed, and
+    model_note says so.
+
     Output (JSON): {valid, n_subprocesses, total_diagrams,
     error/reason/suggestion (on failure), distilled_log}.
     """
@@ -133,8 +137,30 @@ class ValidateProcessTool(BaseTool):
             cands = [os.path.join(str(self.mg5_path), "models", c) for c in cands]
         return next((c for c in cands if os.path.isdir(c)), None)
 
-    def _build_card(self, outdir: str) -> str:
-        lines = [f"import model {self._model_arg()}"]
+    def _python3_copy(self, work: str) -> Optional[tuple]:
+        """Copy the model into `work` for MG5 to convert, as (the convert
+        line, the copy to import, with any restriction suffix). None when the
+        model directory is not found.
+
+        MG5 2.9 under Python 3 refuses a Python 2 UFO, and `convert model`
+        rewrites the directory it is given, so only a copy in this call's own
+        temporary directory is converted; the model itself is not touched."""
+        src = self._model_dir()
+        if src is None:
+            return None
+        arg = self._model_arg()
+        suffix = ""
+        if arg != src and arg.startswith(src + "-"):
+            suffix = arg[len(src):]
+        elif not os.path.isabs(arg) and "-" in arg and arg.rpartition("-")[0] == os.path.basename(src):
+            suffix = "-" + arg.rpartition("-")[2]
+        copy = os.path.join(work, "python3_copy", os.path.basename(src))
+        shutil.copytree(src, copy, ignore=shutil.ignore_patterns("*.pyc", "*.pyo", "__pycache__"))
+        return f"convert model {copy}", copy + suffix
+
+    def _build_card(self, outdir: str, model: Optional[str] = None,
+                    first: Optional[List[str]] = None) -> str:
+        lines = list(first or []) + [f"import model {model or self._model_arg()}"]
         raw = [l.strip() for l in str(self.process).splitlines() if l.strip()]
         if not raw:
             raw = [str(self.process).strip()]
@@ -157,20 +183,42 @@ class ValidateProcessTool(BaseTool):
                                      suggestion="Pass a valid mg5_path pointing to MG5_aMC_v*/")
 
         work = tempfile.mkdtemp(prefix="validate_", dir=self.base_directory)
-        try:
-            proc_out = os.path.join(work, "PROC_validate")
-            card_path = os.path.join(work, "validate_command.txt")
-            log_path = os.path.join(work, "validate.log")
-            with open(card_path, "w", encoding="utf-8") as f:
-                f.write(self._build_card(proc_out))
 
+        def attempt(tag: str, model: Optional[str] = None, first=None):
+            proc_out = os.path.join(work, f"PROC_{tag}")
+            card_path = os.path.join(work, f"{tag}_command.txt")
+            log_path = os.path.join(work, f"{tag}.log")
+            with open(card_path, "w", encoding="utf-8") as f:
+                f.write(self._build_card(proc_out, model, first))
+            # Importing a model makes Python cache its bytecode in the model's
+            # __pycache__ (seen on LPC: two .pyc files from the refused import
+            # of a Python 2 model); a check should leave the model as it was.
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
             with open(log_path, "w", encoding="utf-8") as logfp:
                 completed = subprocess.run(
-                    [mg5_exec, card_path], cwd=work,
+                    [mg5_exec, card_path], cwd=work, env=env,
                     stdout=logfp, stderr=subprocess.STDOUT, text=True, timeout=300)
+            return completed, proc_out, log_path
+
+        try:
+            completed, proc_out, log_path = attempt("validate")
+            classed = _classify_mg5_log(log_path, self._model_dir())
+            model_note = None
+            if classed is not None and classed["error"] == "UFO Model Is Python 2":
+                copy = self._python3_copy(work)
+                if copy is not None:
+                    completed, proc_out, log_path = attempt("python3_copy", copy[1], [copy[0]])
+                    classed = _classify_mg5_log(log_path, self._model_dir())
+                    model_note = (
+                        f"The model {self.model} is Python 2, which this MG5 refuses. "
+                        "This check converted a copy in its own temporary directory "
+                        "and left the model unchanged. GridpackBuild needs nothing: "
+                        "genproductions converts the model it downloads "
+                        "(gridpack_generation.sh sets auto_convert_model). For "
+                        "MadGraphFromRunCard, start the card with `convert model "
+                        "<copy>` and import the copy.")
 
             # A recognized generate/process failure → structured, actionable.
-            classed = _classify_mg5_log(log_path, self._model_dir())
             output_made = os.path.isdir(os.path.join(proc_out, "SubProcesses"))
             if classed is not None or completed.returncode != 0 or not output_made:
                 diag = _distill_mg5_log(log_path)
@@ -182,6 +230,7 @@ class ValidateProcessTool(BaseTool):
                         "suggestion": classed["suggestion"],
                         **({"did_you_mean": classed["did_you_mean"]}
                            if "did_you_mean" in classed else {}),
+                        **({"model_note": model_note} if model_note else {}),
                         "distilled_log": diag,
                     }, separators=(",", ":"), ensure_ascii=False)
                 return json.dumps({
@@ -191,6 +240,7 @@ class ValidateProcessTool(BaseTool):
                               "output) — the generate/output stage failed.",
                     "suggestion": "Read the distilled log; fix the named cause "
                                   "(particle name, coupling order, or syntax) before generating.",
+                    **({"model_note": model_note} if model_note else {}),
                     "distilled_log": diag,
                 }, separators=(",", ":"), ensure_ascii=False)
 
@@ -213,6 +263,8 @@ class ValidateProcessTool(BaseTool):
                          "generate, then confirm its echoed spectrum_bsm matches "
                          "your benchmark point before the full production run."),
             }
+            if model_note:
+                result["model_note"] = model_note
             warnings = []
             if total_diag == 0:
                 warnings.append(
