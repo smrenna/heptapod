@@ -81,9 +81,11 @@ def check_settings(settings: List[str], lhe: bool) -> Dict[str, Any]:
     out-of-range value is refused here, with a suggestion, instead of failing
     in cmsRun on a batch node. Names are case-insensitive, as in Pythia.
 
-    With a gridpack, an unknown particle id is only a warning: the BSM
-    particles come with the gridpack's events. Beam settings are skipped:
-    CMSSW sets the energy through comEnergy.
+    An unknown particle id is an error with a gridpack too: CMSSW passes
+    each setting to Pythia before Pythia reads the LHE header, and stops at
+    one Pythia rejects (cmsRun, CMSSW_12_4_16, LPC, 2026-12-30: 'Pythia 8
+    did not accept "9000005:onMode = off"', exit 65). Beam settings are
+    skipped: CMSSW sets the energy through comEnergy.
     Returns {"errors", "warnings", "checked_against"}.
     """
     try:
@@ -101,8 +103,11 @@ def check_settings(settings: List[str], lhe: bool) -> Dict[str, Any]:
         line = f.get("line") or 0
         where = f"{settings[line - 1]!r}: " if 0 < line <= len(settings) else ""
         text = where + msg + (f" ({f['suggestion']})" if f.get("suggestion") else "")
-        if f.get("severity") == "error" and not (
-                lhe and "not in Pythia's particle data table" in msg):
+        if f.get("severity") == "error":
+            if lhe and "not in Pythia's particle data table" in msg:
+                text += (". With a gridpack the LHE header cannot define it "
+                         "either: CMSSW passes the settings to Pythia first and "
+                         "stops the job ('Pythia 8 did not accept ...')")
             errors.append(text)
         else:
             warnings.append(text)
@@ -110,6 +115,53 @@ def check_settings(settings: List[str], lhe: bool) -> Dict[str, Any]:
     return {"errors": errors, "warnings": warnings,
             "checked_against": f"Pythia {report.get('pythia_version')} "
                                f"({db.get('source', 'bundled')} settings database)"}
+
+
+# Settings that change how a particle decays.
+_DECAY_PROPS = {"onmode", "onechannel", "addchannel", "rescalebr", "maydecay"} | {
+    f"{on}if{kind}" for on in ("off", "on", "onpos", "onneg")
+    for kind in ("any", "all", "match")}
+
+
+def prepare_settings(settings: List[str], decayed: List[int]):
+    """(settings, warnings, errors) for a fragment.
+
+    A particle line on a negative id, which Pythia ignores as a comment, is
+    rewritten on the positive id (tools.pythia.validate.positive_id_settings).
+    A decay setting for a particle the gridpack already decays (`decayed`,
+    |PDG id|s with status 2 in its test events) is dropped: Pythia keeps a
+    decay the LHE record holds and never decays that particle again."""
+    warnings: List[str] = []
+    errors: List[str] = []
+    try:
+        from tools.pythia.validate import load_settings, positive_id_settings
+    except Exception as exc:  # noqa: BLE001 -- the pythia package is optional here
+        warnings.append(f"settings on negative particle ids not checked ({exc})")
+    else:
+        try:
+            particles = load_settings().get("particles") or {}
+        except Exception:  # noqa: BLE001 -- without the table, products stay as written
+            particles = {}
+        settings, notes, errors = positive_id_settings(list(settings), particles)
+        warnings.extend(notes)
+    kept = []
+    dropped: Dict[int, List[str]] = {}
+    for line in settings:
+        m = re.match(r"^\s*(\d+)\s*:([^=]*?)\s*=", line)
+        if m and int(m.group(1)) in set(decayed):
+            parts = [x.strip().lower() for x in m.group(2).strip(":").split(":")]
+            channel = len(parts) == 2 and parts[0].isdigit()
+            if channel or (parts and parts[-1] in _DECAY_PROPS):
+                dropped.setdefault(int(m.group(1)), []).append(line.strip())
+                continue
+        kept.append(line)
+    for pid, lines in dropped.items():
+        warnings.append(
+            f"Dropped {', '.join(repr(x) for x in lines)}: the gridpack already "
+            f"decays {pid} (status 2 in its test events), and Pythia keeps a decay "
+            "the LHE record holds, so it never decays that particle again. Choose "
+            "its decay in the proc card instead.")
+    return kept, warnings, errors
 
 
 def render_fragment(
@@ -251,7 +303,8 @@ class GenFragmentTool(BaseTool):
         ["HardQCD:all = on", "PhaseSpace:pTHatMin = 50."];
       - gridpack: a MadGraph (lhe_scheme="plain") or Powheg (lhe_scheme="powheg",
         with "POWHEG:nFinal = N" in pythia8_settings) gridpack showered by Pythia 8;
-        pythia8_settings then adds to the shower settings (e.g. decays);
+        pythia8_settings then adds to the shower settings (e.g. the decay of
+        a particle the gridpack leaves undecayed);
       - mcm_prepid: the official request's own fragment, from McM.
 
     filters: optional python appended after `generator`, ending by defining
@@ -270,8 +323,15 @@ class GenFragmentTool(BaseTool):
     rebuilt since its test does not count). Pass the tarball that test
     reported. untested_gridpack=True skips the check, with a warning.
 
+    A setting on a negative particle id, which Pythia ignores as a comment,
+    is rewritten on the positive id, with a warning. With a gridpack, a decay
+    setting (onMode, onIfMatch, oneChannel, ...) for a particle its test
+    events show decayed is dropped, with a warning: Pythia never decays it
+    again. An unknown particle id is an error, gridpack or not.
+
     Returns {"status", "fragment_path", "lhe", "generator", "source", "text",
-    and with a gridpack "gridpack_test"}.
+    "pythia8_settings_written" when the settings were changed, and with a
+    gridpack "gridpack_test"}.
     """
 
     # ======================== Runtime fields ======================== #
@@ -281,7 +341,9 @@ class GenFragmentTool(BaseTool):
     pythia8_settings: Optional[List[str]] = RuntimeField(
         default=None,
         description="Pythia 8 settings, one per entry: the process for Pythia "
-        "alone, or extra shower settings with a gridpack.")
+        "alone, or extra shower settings with a gridpack. Not decay settings "
+        "for a particle the gridpack decays (they are dropped: Pythia never "
+        "decays it again); a particle is addressed by its positive id.")
     gridpack: Optional[str] = RuntimeField(
         default=None,
         description="A gridpack tarball (absolute, or relative to "
@@ -415,9 +477,23 @@ class GenFragmentTool(BaseTool):
                 text = fetch_mcm_fragment(self.mcm_prepid)
                 source = f"McM {self.mcm_prepid}"
             else:
-                if self.pythia8_settings:
-                    checked = check_settings(list(self.pythia8_settings),
-                                             lhe=gridpack is not None)
+                settings = list(self.pythia8_settings or [])
+                if settings:
+                    decayed = []
+                    if gridpack_test:
+                        decayed = gridpack_test.get("decayed_in_lhe")
+                        if decayed is None:   # a record from before the field
+                            decayed = [int(k) for k, v in (gridpack_test.get("mass_check") or {}).items()
+                                       if isinstance(v, dict) and v.get("median_gev") is not None]
+                    settings, notes, bad = prepare_settings(settings, decayed)
+                    if bad:
+                        return self.format_error(
+                            error="Pythia 8 settings rejected", reason="; ".join(bad),
+                            context="Nothing was written.",
+                            suggestion="Fix the settings named above and call again.")
+                    warnings.extend(notes)
+                if settings:
+                    checked = check_settings(settings, lhe=gridpack is not None)
                     if checked["errors"]:
                         return self.format_error(
                             error="Pythia 8 settings rejected",
@@ -427,7 +503,7 @@ class GenFragmentTool(BaseTool):
                                        "refuse them when the job starts.")
                     warnings.extend(checked["warnings"])
                 text = render_fragment(
-                    self.pythia8_settings, gridpack, self.lhe_scheme, self.filters,
+                    settings or None, gridpack, self.lhe_scheme, self.filters,
                     self.com_energy_gev, self.tune_import, self.ps_weights,
                     self.concurrent)
                 source = ("gridpack" if gridpack else "pythia8_settings")
@@ -449,8 +525,10 @@ class GenFragmentTool(BaseTool):
             "source": source,
             "text": text,
         }
-        if self.pythia8_settings and not self.mcm_prepid:
+        if not self.mcm_prepid and settings:
             result["settings_checked_against"] = checked["checked_against"]
+        if not self.mcm_prepid and settings != list(self.pythia8_settings or []):
+            result["pythia8_settings_written"] = settings
         if gridpack_test:
             result["gridpack_test"] = {k: gridpack_test.get(k) for k in (
                 "passed", "reason", "time", "scram_arch", "cmssw_release",

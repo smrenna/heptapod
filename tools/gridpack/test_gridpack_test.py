@@ -321,6 +321,8 @@ def test_verdicts_are_recorded(tmp_path: Path):
         assert rec["cmssw_release"] == "CMSSW_12_4_8" and rec["n_events"] == 5
         assert rec["tarball"] == str((tmp_path / NAME).resolve())
         assert same_file(rec, str(tmp_path / NAME))
+        # S1 and S1~ are status 2: GenFragmentTool drops their decay settings.
+        assert rec["decayed_in_lhe"] == [9000005], rec
         # Followed again: reported, not logged twice.
         GridpackTestEventsTool(base_directory=str(tmp_path)).execute(**args)
         assert len(log.read_text().splitlines()) == 1

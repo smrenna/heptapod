@@ -27,7 +27,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from orchestral.tools.base.tool import BaseTool
 from orchestral.tools.base.field_utils import RuntimeField, StateField
@@ -543,6 +543,7 @@ def lint_card(
     )
     findings.extend(_parton_decay_findings(statements))
     findings.extend(_parity_findings(statements))
+    findings.extend(_negative_id_findings(text, data.get("particles") or {}))
 
     counts = {"error": 0, "warning": 0, "note": 0}
     for finding in findings:
@@ -1006,6 +1007,141 @@ def _parity_findings(statements) -> list:
 
     return [make_finding("warning", p["line"], parity_message(p["id"], p["setting"], p["default"]))
             for p in parity_proxies([(s.line_no, s.text) for s in statements])]
+
+
+# A particle line written on an antiparticle's id. Pythia::readString takes
+# any line whose first character is not a letter or digit as a comment and
+# returns true (Pythia.cc, "If first character is not a letter/digit, then
+# taken to be a comment"). Checked on LPC on 2026-12-30 with Pythia 8.306
+# from CMSSW_12_4_16: readString("-6:onMode = off") and ("-6:m0 = 180.")
+# return 1 and the top keeps its mass and its channels; cmsRun with
+# "-6:onMode = off" runs normally (with "9000005:onMode = off" it stops:
+# 'Pythia 8 did not accept "9000005:onMode = off"').
+_NEGATIVE_ID = re.compile(r"^\s*-(\d+)\s*:([^=]*?)\s*=\s*(.*?)\s*$")
+# Switches whose products Pythia matches without telling particle from
+# antiparticle, and which set the particle and the antiparticle together.
+_DECAY_SWITCHES = {"onmode"} | {
+    f"{on}if{kind}" for on in ("off", "on", "onpos", "onneg")
+    for kind in ("any", "all", "match")}
+# Values that list a channel as the particle's decay: onMode bRatio meMode
+# products (oneChannel, addChannel, N:all), or the products alone.
+_CHANNEL_LISTS = {"onechannel": 3, "addchannel": 3, "all": 3, "products": 0}
+
+
+def _conjugate(pid: str, particles: Dict[str, str]) -> Optional[str]:
+    """The antiparticle's id in Pythia's table, the id itself for a particle
+    that is its own antiparticle, None for an id the table does not have."""
+    plain = pid.lstrip("-")
+    if pid.startswith("-"):
+        return plain if plain in particles else None
+    if pid not in particles:
+        return None
+    return f"-{pid}" if f"-{pid}" in particles else pid
+
+
+def positive_id_settings(
+    settings: Sequence[str], particles: Dict[str, str]
+) -> Tuple[List[str], List[str], List[str]]:
+    """Rewrite each particle line written on a negative id on the positive
+    one: (settings, notes, errors).
+
+    Pythia ignores such a line, as a comment. The particle and its
+    antiparticle share one entry: m0, mWidth, mayDecay and the decay
+    switches (onMode, onIfMatch, ...) set both, and the switches match
+    products without telling particle from antiparticle, so the id loses its
+    sign and the products are conjugated for readability. A channel listed
+    in oneChannel, addChannel or N:all/N:products is the particle's decay,
+    so its products are conjugated; a product Pythia's table does not have
+    cannot be, and is an error. A rewritten line equal to one already in the
+    settings is dropped. Defining a particle (new, all) on a negative id is
+    an error."""
+    def norm(line: str) -> str:
+        return " ".join(line.replace("=", " = ").split()).lower()
+
+    # Particles the settings define themselves: `ID:new = name antiName ...`
+    # (antiName void: its own antiparticle) or `ID:all = ...`.
+    particles = dict(particles)
+    for line in settings:
+        d = re.match(r"^\s*(\d+)\s*:\s*(new|all)\s*=?\s*(\S+)?\s*(\S+)?", line, re.I)
+        if d:
+            particles.setdefault(d.group(1), d.group(3) or "")
+            if (d.group(4) or "void").lower() != "void":
+                particles.setdefault(f"-{d.group(1)}", d.group(4))
+
+    out: List[str] = []
+    notes: List[str] = []
+    errors: List[str] = []
+    for line in settings:
+        m = _NEGATIVE_ID.match(line)
+        if not m:
+            out.append(line)
+            continue
+        pid, key, value = m.group(1), m.group(2).strip(), m.group(3)
+        parts = [x.strip() for x in key.strip(":").split(":")]
+        prop = parts[-1].lower() if parts else ""
+        channel = len(parts) == 2 and parts[0].isdigit()
+        if prop in ("new", "all") and not channel:
+            errors.append(
+                f"'{line.strip()}': a particle is defined on its positive id; "
+                f"write `{pid}:{parts[-1]} = ...` with the particle's name first.")
+            continue
+        words = value.split()
+        lead = _CHANNEL_LISTS.get(prop) if (prop in ("all", "products")) == channel else None
+        if prop in _CHANNEL_LISTS and lead is not None:
+            head, prods = words[:lead], words[lead:]
+            conj = [_conjugate(x, particles) for x in prods]
+            unknown = [x for x, c in zip(prods, conj) if c is None]
+            if unknown:
+                errors.append(
+                    f"'{line.strip()}': the channel is listed as the decay of "
+                    f"particle {pid}, so on the positive id its products are "
+                    f"conjugated, and Pythia's table does not have "
+                    f"{', '.join(unknown)} to conjugate. Write the channel on "
+                    f"{pid} with the particle's products.")
+                continue
+            value = " ".join(head + conj)
+            how = "a channel is listed as the particle's decay, so its products were conjugated"
+        elif prop in _DECAY_SWITCHES and not channel:
+            value = " ".join(_conjugate(x, particles) or x for x in words)
+            how = ("Pythia matches the products without telling particle from "
+                   "antiparticle, and the switch sets both")
+            if prop.startswith("onif"):
+                how += f"; for the antiparticle alone use {pid}:onNeg{parts[-1][2:]}"
+        else:
+            how = "the particle and its antiparticle share it"
+        new = f"{pid}:{':'.join(parts)} = {value}"
+        if any(norm(new) == norm(x) for x in list(settings) + out):
+            notes.append(
+                f"'{line.strip()}' was dropped: Pythia reads a line that does not "
+                f"start with a letter or digit as a comment, and on the positive "
+                f"id it is `{new}`, which the settings already have ({how}).")
+            continue
+        out.append(new)
+        notes.append(
+            f"'{line.strip()}' was rewritten as `{new}`: Pythia reads a line that "
+            f"does not start with a letter or digit as a comment, so it did "
+            f"nothing; on the positive id it applies to particle {pid} and its "
+            f"antiparticle ({how}).")
+    return out, notes, errors
+
+
+def _negative_id_findings(text: str, particles: Dict[str, str]) -> list:
+    """A warning for each particle line written on a negative id, which
+    Pythia ignores, with the line on the positive id."""
+    out = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("!")[0].split("#")[0]
+        if not _NEGATIVE_ID.match(line):
+            continue
+        fixed, _, errors = positive_id_settings([line], particles)
+        suggestion = (f"write `{fixed[0]}`: settings on a particle apply to its "
+                      "antiparticle too" if fixed else errors[0])
+        out.append(make_finding(
+            "warning", n,
+            "Pythia reads a line that does not start with a letter or digit as a "
+            "comment, so this setting on a negative id does nothing",
+            line=raw.strip(), code="negative_id", suggestion=suggestion))
+    return out
 
 
 _ONE_CHANNEL = re.compile(r"^\s*(-?\d+)\s*:\s*oneChannel\s*=\s*(.*)$", re.I)

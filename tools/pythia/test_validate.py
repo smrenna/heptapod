@@ -1206,3 +1206,46 @@ def test_with_lhe_input_the_generator_defines_the_particles():
     ):
         found = _unknown_particle(report)
         assert "LQ_ue" not in found.get("suggestion", "")
+
+
+# --- A particle line on a negative id ----------------------------------------
+# Pythia::readString takes a line that does not start with a letter or digit
+# as a comment. Pythia 8.306 (CMSSW_12_4_16, LPC, 2026-12-30): readString
+# ("-6:onMode = off") and ("-6:m0 = 180.") returned 1, and the top kept its
+# mass (171) and its channels (3 of 4 on); cmsRun with "-6:onMode = off" ran.
+
+def test_negative_id_is_a_warning_with_the_positive_line():
+    report = lint_card("Top:gg2ttbar = on\n-24:onIfMatch = -11 12\n", ask_pythia=False)
+    [found] = [f for f in report["findings"] if "negative id" in f["message"]]
+    assert found["severity"] == "warning" and found["line"] == 2, found
+    assert "`24:onIfMatch = 11 -12`" in found["suggestion"], found
+
+
+def test_positive_id_settings():
+    from tools.pythia.validate import load_settings, positive_id_settings
+    table = load_settings()["particles"]
+    out, notes, errors = positive_id_settings(
+        ["9000005:onMode = off", "-9000005:onMode = off",
+         "9000005:onIfMatch = 2 11", "-9000005:onIfMatch = -2 -11"], table)
+    assert out == ["9000005:onMode = off", "9000005:onIfMatch = 2 11"] and not errors
+    assert len(notes) == 2 and all("was dropped" in n for n in notes)
+    cases = {
+        "-6:m0 = 172.5": "6:m0 = 172.5",
+        "-6:oneChannel = 1 1.0 0 -5 -24": "6:oneChannel = 1 1.0 0 5 24",
+        "-6:0:products = -5 -24": "6:0:products = 5 24",
+        "-6:2:onMode = 0": "6:2:onMode = 0",
+        "-15:offIfAny = -11": "15:offIfAny = 11",
+        "-6:addChannel = 1 0.01 0 -5 -24 22": "6:addChannel = 1 0.01 0 5 24 22",  # gamma: its own
+    }
+    for line, want in cases.items():
+        out, notes, errors = positive_id_settings([line], table)
+        assert out == [want] and not errors, (line, out, errors)
+    # A product the table lacks, unless the settings define it.
+    _, _, errors = positive_id_settings(["-6:addChannel = 1 0.1 0 -9000005 -11"], table)
+    assert errors and "-9000005" in errors[0]
+    out, _, errors = positive_id_settings(
+        ["9000005:new = S1 S1bar 1 -1 3 1000.", "-6:addChannel = 1 0.1 0 -9000005 -11"], table)
+    assert out[1] == "6:addChannel = 1 0.1 0 9000005 11" and not errors
+    # A particle is defined on its positive id.
+    _, _, errors = positive_id_settings(["-9000005:new = x xbar"], table)
+    assert errors and "positive id" in errors[0]

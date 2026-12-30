@@ -474,6 +474,11 @@ class GridpackTestEventsTool(BaseTool):
             "nevents": int(self.nevents), "seed": int(self.seed),
             "expect_mass": expect or None,
             "mass_check": result.get("mass_check"),
+            # The particles MG5 decayed (status 2 in the LHE), by |PDG id|:
+            # GenFragmentTool gives Pythia no decay settings for them.
+            "decayed_in_lhe": sorted({abs(int(k)) for k in
+                                      ((result.get("summary") or {})
+                                       .get("intermediates_per_event") or {})}),
             "work_dir": result.get("work_dir"),
             "key": key,
             **verdict,

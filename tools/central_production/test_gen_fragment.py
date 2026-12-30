@@ -135,7 +135,10 @@ def test_tool_writes_and_fetches():
 
 
 def test_settings_checked_against_pythia():
-    """Misspelt keys are refused with a suggestion; BSM ids pass with a gridpack."""
+    """Misspelt keys are refused with a suggestion, and so is a particle
+    Pythia does not know, with a gridpack too: cmsRun in CMSSW_12_4_16 on LPC
+    (2026-12-30) stopped at 'Pythia 8 did not accept "9000005:onMode = off"',
+    before Pythia could read the LHE header."""
     with tempfile.TemporaryDirectory() as d:
         tool = GenFragmentTool(base_directory=d)
         out = tool.execute(output_path="f_cff.py",
@@ -148,12 +151,13 @@ def test_settings_checked_against_pythia():
         r = json.loads(tool.execute(output_path="f_cff.py",
                                     pythia8_settings=["HardQCD:all = on", "PhaseSpace:pTHatmin = 50."]))
         assert r["status"] == "ok" and r["settings_checked_against"].startswith("Pythia 8.")
-        # a BSM particle id: an error for Pythia alone, a warning with a gridpack
+        # a BSM particle id: an error for Pythia alone and with a gridpack
         out = tool.execute(output_path="g_cff.py", pythia8_settings=["9000005:mayDecay = off"])
         assert out.startswith("Error") and "9000005" in out
-        r = json.loads(tool.execute(output_path="g_cff.py", gridpack="/cvmfs/x/gp.tar.xz",
-                                    pythia8_settings=["9000005:mayDecay = off"]))
-        assert r["status"] == "ok" and any("9000005" in w for w in r["warnings"]), r
+        out = tool.execute(output_path="g_cff.py", gridpack="/cvmfs/x/gp.tar.xz",
+                           pythia8_settings=["9000005:mayDecay = off"])
+        assert out.startswith("Error") and "did not accept" in out, out[:400]
+        assert not (Path(d) / "g_cff.py").exists()
     print("[OK] test_settings_checked_against_pythia")
 
 
@@ -209,11 +213,83 @@ def test_gridpack_must_have_passed_its_test():
     print("[OK] test_gridpack_must_have_passed_its_test")
 
 
+# The 2026-12-30 run's settings, for a gridpack whose S1s MG5 had decayed.
+RUN10_SETTINGS = ["9000005:onMode = off", "-9000005:onMode = off",
+                  "9000005:onIfMatch = 2 11", "-9000005:onIfMatch = -2 -11"]
+
+
+def test_negative_ids_are_rewritten():
+    """Pythia reads `-6:...` as a comment: readString returns true and nothing
+    changes (Pythia 8.306, CMSSW_12_4_16, LPC, 2026-12-30). The tool writes the
+    line on the positive id, which sets the antiparticle too."""
+    with tempfile.TemporaryDirectory() as d:
+        tool = GenFragmentTool(base_directory=d)
+        r = json.loads(tool.execute(output_path="f_cff.py", pythia8_settings=[
+            "Top:gg2ttbar = on", "-24:onMode = off", "-24:onIfMatch = -11 12"]))
+        assert r["status"] == "ok", r
+        assert r["pythia8_settings_written"] == [
+            "Top:gg2ttbar = on", "24:onMode = off", "24:onIfMatch = 11 -12"], r
+        text = (Path(d) / "f_cff.py").read_text()
+        assert '"24:onIfMatch = 11 -12"' in text and "-24:" not in text
+        assert sum("as a comment" in w for w in r["warnings"]) == 2, r["warnings"]
+        assert any("24:onNegIfMatch" in w for w in r["warnings"])
+        # A line equal to one already given is dropped.
+        r = json.loads(tool.execute(output_path="f_cff.py", pythia8_settings=[
+            "Top:gg2ttbar = on", "24:onMode = off", "-24:onMode = off"]))
+        assert r["pythia8_settings_written"] == ["Top:gg2ttbar = on", "24:onMode = off"], r
+        assert any("was dropped" in w for w in r["warnings"])
+        # A channel with a product Pythia's table lacks cannot be conjugated.
+        out = tool.execute(output_path="h_cff.py", pythia8_settings=[
+            "Top:gg2ttbar = on", "-6:addChannel = 1 0.1 0 -9000005 -11"])
+        assert out.startswith("Error") and "-9000005" in out, out[:400]
+        assert not (Path(d) / "h_cff.py").exists()
+    print("[OK] test_negative_ids_are_rewritten")
+
+
+def test_decays_of_a_decayed_particle_are_dropped():
+    """A gridpack whose S1s MG5 decayed (status 2 in its test events): its
+    decay settings are dropped, the record's decayed_in_lhe or, for an older
+    record, its mass check saying so."""
+    from tools.gridpack_records import append_test_record, identity
+    name = "S1_v3_el8_amd64_gcc10_CMSSW_12_4_8_tarball.tar.xz"
+    with tempfile.TemporaryDirectory() as d:
+        d = str(Path(d).resolve())
+        gp = Path(d) / name
+        gp.write_bytes(b"x" * 10)
+        rec = dict(identity(str(gp)), passed=True, mass_checked=True,
+                   mass_check={"9000005": {"expected_gev": 1000.0, "median_gev": 999.98,
+                                           "ok": True, "tolerance": 0.02}})
+        tool = GenFragmentTool(base_directory=d)
+        for record in (dict(rec, decayed_in_lhe=[9000005]), rec):
+            append_test_record(d, record)
+            r = json.loads(tool.execute(output_path="frag/s1_cff.py", gridpack=name,
+                                        pythia8_settings=RUN10_SETTINGS))
+            assert r["status"] == "ok", r
+            assert r["pythia8_settings_written"] == [], r
+            assert "processParameters" not in r["text"]
+            assert any(w.startswith("Dropped '9000005:onMode = off', '9000005:onIfMatch = 2 11'")
+                       for w in r["warnings"]), r["warnings"]
+        # Another particle's settings stay: here an unknown one, so refused.
+        out = tool.execute(output_path="frag/s1_cff.py", gridpack=name,
+                           pythia8_settings=["9000006:onMode = off"])
+        assert out.startswith("Error") and "9000006" in out, out[:300]
+        # A known particle the gridpack decays (top): dropped too; a shower
+        # setting stays.
+        append_test_record(d, dict(rec, decayed_in_lhe=[6, 24]))
+        r = json.loads(tool.execute(output_path="frag/t_cff.py", gridpack=name,
+                                    pythia8_settings=["6:onMode = off", "24:2:onMode = 0",
+                                                      "TimeShower:alphaSvalue = 0.118"]))
+        assert r["pythia8_settings_written"] == ["TimeShower:alphaSvalue = 0.118"], r
+    print("[OK] test_decays_of_a_decayed_particle_are_dropped")
+
+
 def main():
     tests = [test_pythia_alone, test_gridpack_plain_and_powheg,
              test_filters_replace_the_default_sequence, test_tool_writes_and_fetches,
              test_settings_checked_against_pythia,
-             test_gridpack_must_have_passed_its_test]
+             test_gridpack_must_have_passed_its_test,
+             test_negative_ids_are_rewritten,
+             test_decays_of_a_decayed_particle_are_dropped]
     ok = True
     for t in tests:
         try:
