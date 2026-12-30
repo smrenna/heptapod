@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
@@ -1489,6 +1490,123 @@ def test_genxsec_reports_the_per_job_spread():
     print("[OK] test_genxsec_reports_the_per_job_spread")
 
 
+# Recorded at LPC 2026-12-30: the job log of the one-job chain test (cluster
+# 5335131), and the .err every job of the 40-job production ended with.
+_TEST_ULOG = FIXTURES / "ulog_s1lq_test_5335131_20261230.txt"
+_RELEASE_CHECK_ERR = FIXTURES / "err_cmssw_release_check_20261230.txt"
+
+
+def _fake_q_and_history(queue: str = "", history: str = ""):
+    """subprocess.run stand-in: condor_q answers `queue`, condor_history `history`."""
+    class _R:
+        def __init__(self, out):
+            self.stdout, self.stderr, self.returncode = out, "", 0
+
+    def fake(cmd, **kw):
+        joined = " ".join(cmd)
+        if "condor_q" in joined:
+            return _R(queue)
+        if "condor_history" in joined:
+            return _R(history)
+        return _R("")
+    return fake
+
+
+def test_status_tool_done_from_the_job_log(tmp_path: Path):
+    """condor_q still lists a job the job log has ended with exit 0: done."""
+    logs = tmp_path / "jobs" / "test" / "logs"
+    logs.mkdir(parents=True)
+    ulog = _TEST_ULOG.read_text()
+    (logs / "job.5335131.log").write_text(ulog)
+    mod._write_record(str(tmp_path / "jobs" / "test" / mod.SUBMISSION_RECORD), {
+        "state": "submitted", "cluster_id": "5335131", "n_jobs": 1,
+        "time": "2026-12-30T13:11:00-0600", "schedd_name": "lpcschedd4.fnal.gov"})
+    original = mod.subprocess.run
+    # As at LPC: condor_q lists the job as running (status 2), history has nothing.
+    mod.subprocess.run = _fake_q_and_history(queue="0 2 1798657868 undefined\n")
+    try:
+        r = json.loads(CondorJobStatusTool(base_directory=str(tmp_path)).execute(
+            job_dir="jobs/test"))
+        assert r["counts"] == {"running": 1}, r
+        assert r["done"] is True and r["done_from"] == "job log", r
+        assert "condor_q still lists 1" in r["queue_lags"], r
+        assert r["finished"] == [{"proc": "0", "status": "completed", "exit_code": "0",
+                                  "source": "job log"}], r
+        assert r["n_succeeded"] == 1 and r["all_succeeded"] is True, r
+
+        # Before the 005 event the job is still running: not done.
+        (logs / "job.5335131.log").write_text(ulog.split("005 (5335131")[0])
+        r = json.loads(CondorJobStatusTool(base_directory=str(tmp_path)).execute(
+            job_dir="jobs/test"))
+        assert r["done"] is False and "done_from" not in r, r
+    finally:
+        mod.subprocess.run = original
+    print("[OK] test_status_tool_done_from_the_job_log")
+
+
+def test_status_tool_lists_the_outputs(tmp_path: Path):
+    """Per job: usable files in `files`, every other case listed apart."""
+    jd = tmp_path / "condor_jobs" / "lq"
+    (jd / "logs").mkdir(parents=True)
+    # The two lines as CMSSWJobSubmitTool wrote them at LPC, 6 jobs here.
+    (jd / "submit.jdl").write_text(
+        "transfer_output_files   = S1LQ_NanoAOD_$(Process).root\n"
+        "queue 6\n")
+    mod._write_record(str(jd / mod.SUBMISSION_RECORD), {
+        "state": "submitted", "cluster_id": "77", "n_jobs": 6,
+        "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "schedd_name": "lpcschedd4.fnal.gov"})
+    (jd / "S1LQ_NanoAOD_0.root").write_bytes(b"x" * 1000)      # good
+    (jd / "S1LQ_NanoAOD_1.root").write_bytes(b"")              # empty
+    # 2: exit 0 but no file
+    (jd / "S1LQ_NanoAOD_3.root").write_bytes(b"x" * 10)        # job failed
+    old = jd / "S1LQ_NanoAOD_4.root"                           # an earlier cluster's
+    old.write_bytes(b"x" * 10)
+    os.utime(old, (time.time() - 86400, time.time() - 86400))
+    # 5: still running
+    err = _RELEASE_CHECK_ERR.read_text()
+    for p in range(5):
+        (jd / "logs" / f"job.77.{p}.err").write_text(err)
+    (jd / "logs" / "job.77.3.err").write_text(err + "Fatal Exception\n")
+    (jd / "logs" / "job.12.0.err").write_text("an earlier cluster\n")
+    history = "".join(f"{p} 4 {1 if p == 3 else 0} 1300.0 slot1@cmswn2200.fnal.gov\n"
+                      for p in range(5))
+    original = mod.subprocess.run
+    mod.subprocess.run = _fake_q_and_history(queue="5 2 1798657868 undefined\n",
+                                      history=history)
+    try:
+        r = json.loads(CondorJobStatusTool(base_directory=str(tmp_path)).execute(
+            job_dir="condor_jobs/lq"))
+    finally:
+        mod.subprocess.run = original
+    out = r["outputs"]["S1LQ_NanoAOD_<proc>.root"]
+    assert out["expected"] == 6 and out["present"] == 1 and out["bytes"] == 1000, out
+    assert out["files"] == ["condor_jobs/lq/S1LQ_NanoAOD_0.root"], out
+    assert out["empty"] == ["condor_jobs/lq/S1LQ_NanoAOD_1.root"], out
+    assert out["missing_after_success"] == ["condor_jobs/lq/S1LQ_NanoAOD_2.root"], out
+    assert out["from_failed_jobs"] == ["condor_jobs/lq/S1LQ_NanoAOD_3.root"], out
+    assert out["older_than_submission"] == ["condor_jobs/lq/S1LQ_NanoAOD_4.root"], out
+    assert out["not_back_yet"] == 1, out
+    assert "NanoAODToJSONLTool" in r["outputs_note"], r
+    # Error tails: the failed job first, the identical four once, the other
+    # cluster's file not at all.
+    tails = r["error_log_tails"]
+    assert list(tails) == ["job.77.3.err", "job.77.0.err"], tails
+    assert r["error_log_tails_repeated"] == {"job.77.0.err": 3}, r
+    assert "job.12.0.err" not in tails
+
+    # Outputs staged to EOS: nothing comes back, and the result says where to look.
+    (jd / "submit.jdl").write_text("transfer_output_files   = \nqueue 6\n")
+    mod.subprocess.run = _fake_q_and_history(history=history)
+    try:
+        r = json.loads(CondorJobStatusTool(base_directory=str(tmp_path)).execute(
+            job_dir="condor_jobs/lq"))
+    finally:
+        mod.subprocess.run = original
+    assert "outputs" not in r and "output_eos_dir" in r["outputs_note"], r
+    print("[OK] test_status_tool_lists_the_outputs")
+
+
 def _fake_tails(answers, clock, calls):
     """
     subprocess.run stand-in for a status call with running jobs: condor_q says
@@ -2631,6 +2749,8 @@ def main():
         test_status_tool_adds_up_genxsec,
         test_status_tool_says_when_the_cross_section_is_partial,
         test_status_tool_reads_the_job_log,
+        test_status_tool_done_from_the_job_log,
+        test_status_tool_lists_the_outputs,
         test_tool_events_and_one_job_test,
         test_tool_submits_when_asked,
         test_tool_one_cluster_per_job_dir_and_no_repeated_seeds,

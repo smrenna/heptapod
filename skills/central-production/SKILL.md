@@ -322,7 +322,8 @@ cmsDriver.py --eventcontent NANOAODSIM --datatier NANOAODSIM --step NANO ...
 The chain, for X X~ → (l j)(l j) (e.g. a leptoquark pair):
 
 1. `NanoAODToJSONLTool(input_files=[all jobs], output_path=ev.jsonl,
-   gen_output_path=gen.jsonl)`. The reco leptons and photons are also listed
+   gen_output_path=gen.jsonl)`, with `input_files` the `files` list in
+   `CondorJobStatusTool(job_dir=...)`'s `outputs`. The reco leptons and photons are also listed
    in `data.particles` with an integer `id`; jets stay in `data.jets`.
    `gen.jsonl` holds `GenPart` as `data.particles`.
 2. `CutflowTool(events_path=ev.jsonl, cuts=[...])` for the cut flow.

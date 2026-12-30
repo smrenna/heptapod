@@ -23,6 +23,7 @@ badly misreported at run time:
 """
 
 import calendar
+import datetime
 import errno
 import json
 import math
@@ -957,6 +958,111 @@ def _read_submission_log(path: str) -> List[Dict[str, Any]]:
     except OSError:
         pass
     return entries
+
+
+# What each job sends back, from the submit file's transfer_output_files and
+# queue lines, e.g. (LPC, 2026-12-30):
+#   transfer_output_files   = S1LQpair_noTch_M1000_v3_NanoAOD_$(Process).root
+#   queue 40
+# Read from submit.jdl rather than the record, so a submission made before the
+# record carried it is covered too.
+_JDL_OUTPUTS_RE = re.compile(r"^\s*transfer_output_files\s*=(.*)$", re.M | re.I)
+_JDL_QUEUE_RE = re.compile(r"^\s*queue\s+(\d+)\s*$", re.M | re.I)
+
+
+def _jdl_outputs(job_dir: str) -> Tuple[Optional[List[str]], Optional[int]]:
+    """(per-job output names, $(Process) left in, and the queue count), or
+    (None, None) without a submit.jdl or a transfer_output_files line."""
+    try:
+        with open(os.path.join(job_dir, "submit.jdl")) as fh:
+            text = fh.read()
+    except OSError:
+        return None, None
+    m = _JDL_OUTPUTS_RE.search(text)
+    if not m:              # not this tool's submit file: it always writes one
+        return None, None
+    names = [n.strip() for n in m.group(1).split(",") if n.strip()]
+    q = _JDL_QUEUE_RE.search(text)
+    return names, (int(q.group(1)) if q else None)
+
+
+def _parse_record_time(stamp: Any) -> Optional[float]:
+    """The record's '%Y-%m-%dT%H:%M:%S%z' time as epoch seconds, or None."""
+    if not isinstance(stamp, str):
+        return None
+    try:
+        return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except (ValueError, OverflowError):
+        return None
+
+
+def _proc_of(fname: str) -> int:
+    """job.<cluster>.<proc>.err -> proc (large for any other name)."""
+    parts = fname.split(".")
+    return int(parts[2]) if len(parts) >= 4 and parts[2].isdigit() else 10 ** 9
+
+
+def _output_report(job_dir: str, base_directory: str, names: List[str],
+                   n_jobs: int, finished: List[Dict[str, Any]],
+                   submitted_at: Optional[float]) -> Dict[str, Any]:
+    """
+    Per output name, which jobs' files are back in job_dir. `files` lists
+    the usable ones in job order, relative to base_directory: non-empty, from
+    a job not known to have failed, and written after the submission (a file
+    left by an earlier cluster in the same job_dir is not this one's).
+    """
+    ok_procs = {r["proc"] for r in finished
+                if r.get("status") == "completed" and r.get("exit_code") == "0"}
+    bad_procs = {r["proc"] for r in finished
+                 if r.get("status") == "removed" or (
+                     r.get("status") == "completed" and r.get("exit_code") != "0")}
+
+    def shown(path: str) -> str:
+        rel = os.path.relpath(path, base_directory)
+        return path if rel.startswith("..") else rel
+
+    report: Dict[str, Any] = {}
+    for name in names:
+        files: List[str] = []
+        entry: Dict[str, Any] = {"expected": n_jobs}
+        empty, failed, stale, missing = [], [], [], []
+        not_yet = 0
+        total = 0
+        for proc in range(n_jobs):
+            p = str(proc)
+            path = os.path.join(job_dir, name.replace("$(Process)", p))
+            try:
+                st = os.stat(path)
+            except OSError:
+                if p in ok_procs:
+                    missing.append(shown(path))
+                else:
+                    not_yet += 1
+                continue
+            if submitted_at is not None and st.st_mtime < submitted_at - 60:
+                stale.append(shown(path))
+            elif st.st_size == 0:
+                empty.append(shown(path))
+            elif p in bad_procs:
+                failed.append(shown(path))
+            else:
+                files.append(shown(path))
+                total += st.st_size
+        entry["present"] = len(files)
+        entry["bytes"] = total
+        entry["files"] = files
+        if not_yet:
+            entry["not_back_yet"] = not_yet
+        if missing:
+            entry["missing_after_success"] = missing
+        if empty:
+            entry["empty"] = empty
+        if failed:
+            entry["from_failed_jobs"] = failed
+        if stale:
+            entry["older_than_submission"] = stale
+        report[name.replace("$(Process)", "<proc>")] = entry
+    return report
 
 
 def _seed_clashes(
@@ -2181,7 +2287,23 @@ class CondorJobStatusTool(BaseTool):
     Running jobs: `running_for_s` gives how long each has been running
     (from JobCurrentStartDate).
     The result's `done` flag says whether every job has left the queue, and
-    `all_succeeded` whether each exited 0 (from condor_history).
+    `all_succeeded` whether each exited 0 (from condor_history). condor_q
+    lags the job log by a few minutes: when the log has every job terminated
+    with exit code 0, `done` is true with `done_from: "job log"` although
+    condor_q still lists them.
+
+    Outputs (with job_dir): `outputs` has, per name in the submit file's
+    transfer_output_files, the per-job files back in job_dir. `files` lists
+    the usable ones in job order, as paths relative to the base directory,
+    ready for the next tool (NanoAODToJSONLTool's input_files): no need to
+    search for them. Apart from `files`: `not_back_yet` (jobs still to
+    finish), `missing_after_success` (exit 0 but no file), `empty`,
+    `from_failed_jobs` and `older_than_submission` (left by an earlier
+    cluster in the same job_dir).
+
+    Error logs: `error_log_tails` shows up to 5 different .err tails of this
+    cluster, failed jobs first; `error_log_tails_repeated` counts the other
+    files that end the same way as each one shown.
 
     Input:
         cluster_id: the cluster to query.
@@ -2225,7 +2347,10 @@ class CondorJobStatusTool(BaseTool):
     )
     job_dir: Optional[str] = RuntimeField(
         default=None,
-        description="Job directory containing logs/, for error-log tails.")
+        description="The directory submitted from (CMSSWJobSubmitTool's job_dir). "
+        "Its record gives the cluster and schedd, its logs/ the error tails and "
+        "cross section, and its files the outputs (`outputs`, with the "
+        "per-job file list for the next tool).")
     remote_host: Optional[str] = RuntimeField(
         default=None,
         description="user@host or ~/.ssh/config alias: run condor_q/"
@@ -2458,6 +2583,7 @@ class CondorJobStatusTool(BaseTool):
         warnings: List[str] = []
         schedd_given = self.schedd_name
         found_job_dir = None
+        record: Dict[str, Any] = {}         # job_dir's record, if it is this cluster's
         if not self.job_dir and self.cluster_id:
             # A cluster this tool's sibling submitted is in the submission
             # log, with its job_dir: its record and job log name the schedd.
@@ -2473,6 +2599,7 @@ class CondorJobStatusTool(BaseTool):
                   else os.path.join(self.base_directory, self.job_dir))
             rec = _read_record(os.path.join(jd, SUBMISSION_RECORD)) or {}
             if str(rec.get("cluster_id")) == str(self.cluster_id or rec.get("cluster_id")):
+                record = rec
                 n_jobs = rec.get("n_jobs")
                 rs = rec.get("schedd_name")
                 if rs and self.schedd_name and self.schedd_name != rs:
@@ -2669,6 +2796,33 @@ class CondorJobStatusTool(BaseTool):
                                                 and r["exit_code"] == "0")
                     result["n_failed"] = sum(1 for r in fin if r["status"] == "completed"
                                              and r["exit_code"] != "0")
+            # condor_q lags the job log. Seen at LPC (2026-12-30, cluster
+            # 5335131): the log had the test job terminated with return value
+            # 0 while condor_q still listed it as running, so done was False
+            # and the agent polled again. A job the log shows ended with exit
+            # code 0 is finished for good (nothing retries a success), so when
+            # every job has, the cluster is done whatever condor_q says.
+            expected = int(n_jobs) if n_jobs else len(ulog_jobs)
+            if in_queue and len(ulog_jobs) == expected and all(
+                    j.get("status") == "completed" and j.get("exit_code") == "0"
+                    for j in ulog_jobs.values()):
+                result["done"] = True
+                result["done_from"] = "job log"
+                result["queue_lags"] = (
+                    f"condor_q still lists {in_queue} job(s), but the job log has "
+                    f"all {expected} terminated with exit code 0; condor_q catches "
+                    "up within a few minutes.")
+                have = {r["proc"] for r in result.get("finished", [])}
+                fin = list(result.get("finished", [])) + [
+                    {"proc": p, "status": "completed", "exit_code": "0",
+                     "source": "job log"}
+                    for p in sorted(ulog_jobs, key=int) if p not in have]
+                fin.sort(key=lambda r: int(r["proc"]) if str(r["proc"]).isdigit() else 0)
+                result["finished"] = fin
+                result["n_succeeded"] = sum(1 for r in fin if r["status"] == "completed"
+                                            and r["exit_code"] == "0")
+                result["n_failed"] = sum(1 for r in fin if r["status"] == "completed"
+                                         and r["exit_code"] != "0")
             held = [{"proc": p, "reason": j["hold_reason"]} for p, j in ulog_jobs.items()
                     if j.get("status") == "held" and j.get("hold_reason")]
             if held and "held_jobs" not in result:
@@ -2718,22 +2872,43 @@ class CondorJobStatusTool(BaseTool):
                 job_dir = os.path.join(self.base_directory, job_dir)
             err_dir = os.path.join(job_dir, "logs")
             if os.path.isdir(err_dir):
-                tails = {}
-                for fname in sorted(os.listdir(err_dir)):
-                    if not fname.endswith(".err"):
-                        continue
+                # This cluster's .err files when there are any (an earlier
+                # cluster's may share logs/), failed jobs first, then by job.
+                # Each different tail once: seen at LPC (2026-12-30), all 40
+                # jobs ended their .err with the same harmless CMSSW warning,
+                # and the first five copies were all the result showed -- a
+                # failed job sorting later would not have been shown at all.
+                errs = [f for f in os.listdir(err_dir) if f.endswith(".err")]
+                mine = [f for f in errs if f.startswith(f"job.{self.cluster_id}.")]
+                failed_procs = {
+                    r["proc"] for r in result.get("finished", [])
+                    if r.get("status") == "removed" or (
+                        r.get("status") == "completed" and r.get("exit_code") != "0")}
+                failed_procs |= {h["proc"] for h in result.get("held_jobs", [])}
+                order = sorted(mine or errs, key=lambda f: (
+                    str(_proc_of(f)) not in failed_procs, _proc_of(f), f))
+                tails: Dict[str, str] = {}
+                first_with: Dict[str, str] = {}
+                repeated: Dict[str, int] = {}
+                for fname in order:
                     fpath = os.path.join(err_dir, fname)
                     try:
                         if os.path.getsize(fpath) == 0:
                             continue
-                        with open(fpath) as fh:
-                            tails[fname] = "".join(fh.readlines()[-20:])
+                        with open(fpath, errors="replace") as fh:
+                            text = "".join(fh.readlines()[-20:])
                     except OSError:
                         continue
-                    if len(tails) >= 5:
-                        break
+                    if text in first_with:
+                        first = first_with[text]
+                        repeated[first] = repeated.get(first, 0) + 1
+                    elif len(tails) < 5:
+                        tails[fname] = text
+                        first_with[text] = fname
                 if tails:
                     result["error_log_tails"] = tails
+                if repeated:
+                    result["error_log_tails_repeated"] = repeated
 
                 # GenXSecAnalyzer's summary, from this cluster's job logs
                 # (job.<cluster>.<proc>.out/.err), added up over the jobs.
@@ -2764,6 +2939,35 @@ class CondorJobStatusTool(BaseTool):
                                 f"{int(n_jobs)} jobs; call again when the "
                                 "rest have finished")
                     result["generator"] = generator
+
+            # The files the jobs send back, per job. Seen at LPC (2026-12-30):
+            # with no list here, the agent ran `find` over ssh for the 40
+            # NanoAOD files and pasted each path into NanoAODToJSONLTool.
+            names, queued = _jdl_outputs(job_dir)
+            if names is not None:
+                if self.remote_host:
+                    result["outputs_note"] = (
+                        f"Not checked: the outputs come back to "
+                        f"{self.remote_host}:{self.remote_dir}, not to {job_dir}.")
+                elif not names:
+                    result["outputs_note"] = (
+                        "submit.jdl returns no files (transfer_output_files is "
+                        "empty): the jobs staged their outputs out themselves "
+                        "(output_eos_dir); look there.")
+                else:
+                    n_out = queued or (int(n_jobs) if n_jobs else 1)
+                    outputs = _output_report(
+                        job_dir, self.base_directory, names, n_out,
+                        result.get("finished", []),
+                        _parse_record_time(record.get("time")))
+                    result["outputs"] = outputs
+                    if any(o["present"] for o in outputs.values()):
+                        result["outputs_note"] = (
+                            "Each output's `files` lists the ones that came back, "
+                            "in job order, as paths for other tools: e.g. pass "
+                            "them as NanoAODToJSONLTool's input_files. Files from "
+                            "failed jobs, empty files and files older than this "
+                            "submission are listed apart, never in `files`.")
 
         if warnings:
             result["warnings"] = warnings

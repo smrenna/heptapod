@@ -24,7 +24,7 @@ cmsDriver.py --no_exec --python_filename step1_cfg.py ...
 CMSSWJobSubmitTool ──▶ submit.jdl + run_cmssw.sh   (condor_submit with submit=True)
         │
         ▼
-CondorJobStatusTool ──▶ counts, hold reasons, error-log tails
+CondorJobStatusTool ──▶ counts, hold reasons, error-log tails, the returned files
 ```
 
 ## The one fact that dictates job design
@@ -286,6 +286,23 @@ matters at LPC, whose `condor_history` and `condor_tail` refuse to run without
 `history_error` or in `live_stdout_missing`, never as the job's output. It also
 passes the cluster's job count as `condor_history -limit`, which took a query
 at LPC from 22 s to 0.3 s.
+
+The job log is also ahead of `condor_q`, by a few minutes. When it has every
+job terminated with exit code 0, `done` is true with `done_from: "job log"`
+even though `condor_q` still lists them. Seen at LPC: a finished test job was
+still "running" in `condor_q`, and the agent polled again.
+
+With `job_dir`, `outputs` gives, per file in the submit file's
+`transfer_output_files`, which jobs' files are back. `files` lists the usable
+ones in job order, as paths for the next tool: pass that list as
+`NanoAODToJSONLTool`'s `input_files`, and do not search the job directory
+with `find`. Files that came back but can't be used are listed apart, never
+in `files`: `empty`, `from_failed_jobs`, and `older_than_submission` (left in
+the same job_dir by an earlier cluster). `missing_after_success` names jobs
+that exited 0 but sent no file. `error_log_tails` shows up to five different
+`.err` tails, failed jobs first. `error_log_tails_repeated` counts the other
+jobs whose `.err` ends the same way: at LPC all 40 jobs ended with the same
+harmless CMSSW release-check warning.
 
 `wait_seconds` is cut to fit `call_budget_seconds` (default 55, under
 toolbase's 60 s), leaving room for `condor_history` and the tails; the result
