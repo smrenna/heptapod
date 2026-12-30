@@ -22,7 +22,7 @@ When the heptapod `MadGraphFromRunCard` tool returns `Could not locate unweighte
 ## "InvalidCmd : UFO model not python3 compatible. You can convert it via the command"
 - **Real cause:** A Python 2 UFO (FeynRules 2.3-era: `import particles`, `print "..."`) under an MG5 running on Python 3, with `auto_convert_model` off. That is MG5 2.9.x's default (`'auto_convert_model': False` in `madgraph_interface.py`), so the conversion above does not happen. Seen with MG5_aMC 2.9.18 and the CMS `LO_LQ_S1` model.
 - **Quiet part:** MG5 exits 0. Every later command is "not executed", so the run looks like missing output unless the log is read. The model path is on the line after the message; ValidateProcess and MadGraphFromRunCard report it as `UFO Model Is Python 2`.
-- **Fix:** Convert a copy. `convert model <path>` rewrites the directory in place (its help says "modify (in place) the UFO model"), and so does `set auto_convert_model T`. Copy the model into the sandbox, run `convert model <copy>` in mg5_aMC, and import the copy.
+- **Fix:** Convert a copy. `convert model <path>` rewrites the directory in place (its help says "modify (in place) the UFO model"). Copy the model into the sandbox (FetchCMSModel with another `dest_dir`, for a CMS model) and start the MadGraphFromRunCard card with `convert model <copy>` and `import model <copy>`. Do not use `set auto_convert_model T`: MG5 saves it in the install's `input/mg5_configuration.txt`, and every later run then converts each Python 2 model it imports, in place. MadGraphFromRunCard refuses a card with it.
 
 ## "Process has 1 diagrams" repeated, then "0 processes generated"
 - **Real cause:** Your `generate` syntax referenced a particle name that isn't recognized.

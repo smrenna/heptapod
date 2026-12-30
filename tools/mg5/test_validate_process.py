@@ -78,3 +78,76 @@ def test_stock_and_absolute_models_unchanged(tmp_path):
     assert _vp(tmp_path, "sm")._build_card("/x/P").splitlines()[0] == "import model sm"
     assert _vp(tmp_path, "sm-no_b_mass")._build_card("/x/P").splitlines()[0] == "import model sm-no_b_mass"
     assert _vp(tmp_path, "/abs/ufo")._build_card("/x/P").splitlines()[0] == "import model /abs/ufo"
+
+
+# --- An antiparticle written X~ where the model names it otherwise ---------- #
+# test_files/logs/mg5_2_9_18_antiname.txt is the output of MG5_aMC 2.9.18 for
+# 'generate p p > S1m13 S1m13~' with the converted LO_LQ_S1_runningPtclWidth
+# UFO, recorded on cmslpcgenmc on 2026-12-29. One edit: the scratch
+# directory's path was replaced by /work/scratch_antiname. The UFO names the
+# antiparticle S1m13*; MG5 reports the name in lower case.
+
+import json as _json
+import stat as _stat
+import sys as _sys
+from pathlib import Path as _Path
+
+_ANTI_LOG = _Path(__file__).parent / "test_files" / "logs" / "mg5_2_9_18_antiname.txt"
+# The entries as the UFO writes them, cut to the fields the lookup reads.
+_PARTICLES = """from object_library import all_particles, Particle
+u = Particle(pdg_code = 2,
+             name = 'u',
+             antiname = 'u~',
+             texname = 'u')
+u__tilde__ = u.anti()
+S1m13 = Particle(pdg_code = 9000005,
+                 name = 'S1m13',
+                 antiname = 'S1m13*',
+                 texname = 'S1m13',
+                 antitexname = 'S1m13*')
+S1m13__star__ = S1m13.anti()
+"""
+
+
+def _lq_model(root):
+    model = root / "models" / "LQ"
+    model.mkdir(parents=True)
+    (model / "particles.py").write_text(_PARTICLES)
+    return model
+
+
+def test_unknown_antiparticle_names_the_models_antiname(tmp_path):
+    from tools.mg5.mg5 import _classify_mg5_log
+    model = _lq_model(tmp_path)
+    found = _classify_mg5_log(str(_ANTI_LOG), str(model))
+    assert found["error"] == "Unknown Particle in Process"
+    assert found["did_you_mean"] == {"s1m13~": "S1m13*"}
+    assert found["suggestion"].startswith(
+        "This model's particles.py names the antiparticle of S1m13 'S1m13*', not 's1m13~'")
+    # Without the model, or for a name the model writes X~, no hint.
+    assert "did_you_mean" not in _classify_mg5_log(str(_ANTI_LOG))
+    (model / "particles.py").write_text(_PARTICLES.replace("'S1m13*'", "'S1m13~'"))
+    assert "did_you_mean" not in _classify_mg5_log(str(_ANTI_LOG), str(model))
+
+
+_FAKE_MG5 = """#!{python}
+import sys
+sys.stdout.write(open({log!r}).read())
+"""
+
+
+def test_tool_reports_the_antiname(tmp_path):
+    from tools.mg5.validate_process import ValidateProcessTool
+    root = tmp_path / "MG5_fake"
+    (root / "bin").mkdir(parents=True)
+    exe = root / "bin" / "mg5_aMC"
+    exe.write_text(_FAKE_MG5.format(python=_sys.executable, log=str(_ANTI_LOG)))
+    exe.chmod(exe.stat().st_mode | _stat.S_IEXEC)
+    base = tmp_path / "workspace"
+    _lq_model(base)
+    tool = ValidateProcessTool(mg5_path=str(root), base_directory=str(base))
+    out = _json.loads(tool.execute(process="generate p p > S1m13 S1m13~", model="models/LQ"))
+    assert out["valid"] is False and out["did_you_mean"] == {"s1m13~": "S1m13*"}, out
+    # A restriction suffix still finds the model's particles.py.
+    out = _json.loads(tool.execute(process="generate p p > S1m13 S1m13~", model="models/LQ-full"))
+    assert out["did_you_mean"] == {"s1m13~": "S1m13*"}, out

@@ -123,6 +123,16 @@ class ValidateProcessTool(BaseTool):
             return os.path.abspath(os.path.join(base, head)) + "-" + tail
         return model
 
+    def _model_dir(self) -> Optional[str]:
+        """The model's UFO directory, for reading its particle names: the
+        path _model_arg gives without a restriction suffix, or a stock model
+        under mg5_path/models. None when neither is a directory."""
+        model = self._model_arg()
+        cands = [c for c in (model, model.rpartition("-")[0]) if c]
+        if not os.path.isabs(model):
+            cands = [os.path.join(str(self.mg5_path), "models", c) for c in cands]
+        return next((c for c in cands if os.path.isdir(c)), None)
+
     def _build_card(self, outdir: str) -> str:
         lines = [f"import model {self._model_arg()}"]
         raw = [l.strip() for l in str(self.process).splitlines() if l.strip()]
@@ -160,7 +170,7 @@ class ValidateProcessTool(BaseTool):
                     stdout=logfp, stderr=subprocess.STDOUT, text=True, timeout=300)
 
             # A recognized generate/process failure → structured, actionable.
-            classed = _classify_mg5_log(log_path)
+            classed = _classify_mg5_log(log_path, self._model_dir())
             output_made = os.path.isdir(os.path.join(proc_out, "SubProcesses"))
             if classed is not None or completed.returncode != 0 or not output_made:
                 diag = _distill_mg5_log(log_path)
@@ -170,6 +180,8 @@ class ValidateProcessTool(BaseTool):
                         "error": classed["error"],
                         "reason": classed["reason"].replace("the model", f"model '{self.model}'"),
                         "suggestion": classed["suggestion"],
+                        **({"did_you_mean": classed["did_you_mean"]}
+                           if "did_you_mean" in classed else {}),
                         "distilled_log": diag,
                     }, separators=(",", ":"), ensure_ascii=False)
                 return json.dumps({

@@ -69,6 +69,49 @@ def test_madgraph_from_run_card_reports_it(tmp_path):
     assert "Output Missing" not in out
 
 
+def test_classifier_does_not_advise_auto_convert():
+    # MG5 saves 'set auto_convert_model T' in the install; the advice is a
+    # copy converted by the card itself.
+    found = _classify_mg5_log(str(LOG))
+    assert "starts with `convert model <copy>`" in found["suggestion"]
+    assert "Do not use `set auto_convert_model T`" in found["suggestion"]
+
+
+NO_MG5 = """#!{python}
+open({marker!r}, "w").write("ran")
+"""
+
+
+def test_card_that_saves_auto_convert_is_refused_before_any_write(tmp_path):
+    # The 2026-12-29 run: a card's 'set auto_convert_model True' was saved in
+    # the shared MG5's input/mg5_configuration.txt, and a later
+    # ValidateProcess converted the original CMS model in place.
+    root = tmp_path / "MG5_fake"
+    (root / "bin").mkdir(parents=True)
+    marker = tmp_path / "mg5_ran"
+    exe = root / "bin" / "mg5_aMC"
+    exe.write_text(NO_MG5.format(python=sys.executable, marker=str(marker)))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    base = tmp_path / "workspace"
+    (base / "cards").mkdir(parents=True)
+    body = f"import model {MODEL}\ngenerate p p > s1m13 s1m13*\noutput proc\nlaunch proc\ndone\n"
+    tool = MadGraphFromRunCardTool(mg5_path=str(root), base_directory=str(base))
+    for line in ("set auto_convert_model True", "  set auto_convert_model T  # convert"):
+        (base / "cards" / "lq.mg5").write_text("set automatic_html_opening False\n" + line + "\n" + body)
+        out = tool.execute(data_dir="run", command_card="cards/lq.mg5")
+        assert "Card Changes MG5's Settings" in out, out
+        assert "cards/lq.mg5 line 2" in out and "Nothing was written" in out
+        assert "convert model <copy>" in out
+        assert not (base / "run").exists() and not marker.exists()
+    # A comment, or a line MG5 does not save, is not refused.
+    for line in ("# set auto_convert_model True", "set auto_convert_model T --no_save"):
+        (base / "cards" / "lq.mg5").write_text(line + "\n" + body)
+        out = tool.execute(data_dir="run", command_card="cards/lq.mg5")
+        assert "Card Changes MG5's Settings" not in out, out
+        assert marker.exists()
+        marker.unlink()
+
+
 def test_relative_mg5_path_says_what_it_was_resolved_against(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     try:

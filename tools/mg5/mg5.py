@@ -668,6 +668,23 @@ def _cap_cores(card_text: str) -> str:
 # ========================= MG5_aMC@NLO tool =========================== #
 # ====================================================================== #
 
+def _saved_setting_lines(card_text: str) -> List[tuple]:
+    """[(line number, line)] for each 'set auto_convert_model' in the card
+    without --no_save.
+
+    MG5 saves a 'set' of a configuration option into the install's
+    input/mg5_configuration.txt unless the line has --no_save
+    (madgraph_interface.do_set). For auto_convert_model that makes every later
+    run convert each Python 2 model it imports, in place, including the
+    originals other runs read."""
+    out = []
+    for i, ln in enumerate(card_text.splitlines(), 1):
+        words = ln.split("#")[0].split()
+        if words[:2] == ["set", "auto_convert_model"] and "--no_save" not in words:
+            out.append((i, ln.strip()))
+    return out
+
+
 class MadGraphFromRunCardTool(BaseTool):
     """
     Run MadGraph5_aMC@NLO to generate parton-level events given a .mg5 run card template.
@@ -696,6 +713,11 @@ class MadGraphFromRunCardTool(BaseTool):
          fewer than half the requested events fails (Too Few Events: the
          integration did not converge); one below 95% returns status "warning"
          with "warnings".
+
+    A card with 'set auto_convert_model' is refused before anything is
+    written: MG5 saves that option in the install, and every later run then
+    converts each Python 2 model it imports, in place. Convert a copy with
+    'convert model <copy>' instead.
 
     MG5 runs with data_dir as its working directory, so a relative path in the
     card ('output', 'launch', 'import model') resolves against data_dir, not
@@ -758,8 +780,6 @@ class MadGraphFromRunCardTool(BaseTool):
                 context=self.command_card
             )
 
-        os.makedirs(outdir, exist_ok=True)
-
         cmd_local_path = os.path.join(outdir, "mg5_command.txt")
         log_local_path = os.path.join(outdir, "mg5_run.log")
 
@@ -773,6 +793,22 @@ class MadGraphFromRunCardTool(BaseTool):
                 reason=str(e),
                 context=self.command_card
             )
+
+        saved = _saved_setting_lines(card_text)
+        if saved:
+            return self.format_error(
+                error="Card Changes MG5's Settings",
+                reason=(f"{self.command_card} line {saved[0][0]}: '{saved[0][1]}'. MG5 saves "
+                        "auto_convert_model into the install's input/mg5_configuration.txt, so every "
+                        "later run of this MG5, by any tool, converts each Python 2 model it imports, "
+                        "in place."),
+                context="Nothing was written.",
+                suggestion=("Remove the line and convert a copy of the model instead: start the card "
+                            "with 'convert model <copy>' and then 'import model <copy>', where <copy> "
+                            "is a model directory in the sandbox that nothing else uses (for a CMS "
+                            "model, FetchCMSModel with another dest_dir makes one)."))
+
+        os.makedirs(outdir, exist_ok=True)
 
         # Apply edits based on runtime fields
         try:
@@ -1300,14 +1336,45 @@ def _py2_ufo_error(log_text: str) -> Optional[dict]:
         "suggestion": (
             f"Convert a copy, not the original: MG5's `convert model` rewrites "
             f"the directory in place. Copy {path} to a new directory in the "
-            "sandbox, run `convert model <copy>` in mg5_aMC on the copy, and "
-            "import the copy in the card. MG5's other remedy, `set "
-            "auto_convert_model T`, also converts in place, every Python 2 "
-            "model it meets."),
+            "sandbox (for a CMS model, FetchCMSModel with another dest_dir), "
+            "then run a MadGraphFromRunCard card that starts with `convert "
+            "model <copy>` and `import model <copy>`. Do not use `set "
+            "auto_convert_model T`: MG5 saves it in the install, so every later "
+            "run converts each Python 2 model it imports, in place, and "
+            "MadGraphFromRunCard refuses a card with it."),
     }
 
 
-def _classify_mg5_log(log_path: str) -> Optional[dict]:
+_UFO_NAME_RE = re.compile(r"(?<![\w])name\s*=\s*['\"]([^'\"]+)['\"]")
+_UFO_ANTINAME_RE = re.compile(r"\bantiname\s*=\s*['\"]([^'\"]+)['\"]")
+
+
+def _ufo_antinames(model_dir: Optional[str]) -> dict:
+    """{lower-case name: (name, antiname)} from a UFO's particles.py, read as
+    text: a Python 2 UFO cannot be imported, and nothing here runs model code.
+    {} when the file cannot be read."""
+    text = _read_text(os.path.join(model_dir, "particles.py")) if model_dir else ""
+    out = {}
+    for block in text.split("Particle(")[1:]:
+        name, anti = _UFO_NAME_RE.search(block), _UFO_ANTINAME_RE.search(block)
+        if name and anti:
+            out[name.group(1).lower()] = (name.group(1), anti.group(1))
+    return out
+
+
+def _antiparticle_hints(bad: List[str], model_dir: Optional[str]) -> dict:
+    """{'s1m13~': ('S1m13', 'S1m13*')} for each rejected name X~ where the
+    model names X's antiparticle otherwise. MG5 reports names in lower case."""
+    names = _ufo_antinames(model_dir)
+    hints = {}
+    for b in bad:
+        entry = names.get(b[:-1].lower()) if b.endswith("~") else None
+        if entry and entry[1].lower() != b.lower():
+            hints[b] = entry
+    return hints
+
+
+def _classify_mg5_log(log_path: str, model_dir: Optional[str] = None) -> Optional[dict]:
     """Detect a known MG5 generate/process failure class in the log.
 
     Returns a dict with keys ``error``, ``reason``, ``suggestion`` suitable for
@@ -1339,7 +1406,8 @@ def _classify_mg5_log(log_path: str) -> Optional[dict]:
             bad.append(tok)
     if bad:
         names = ", ".join(f"'{b}'" for b in bad)
-        return {
+        hints = _antiparticle_hints(bad, model_dir)
+        found = {
             "error": "Unknown Particle in Process",
             "reason": f"MadGraph rejected particle name(s) {names} in the "
                       f"generate/process line — not defined in the model.",
@@ -1355,6 +1423,13 @@ def _classify_mg5_log(log_path: str) -> Optional[dict]:
                 "and perform that decay in the parton shower (Pythia) via the "
                 "spectrum's decay table."),
         }
+        if hints:
+            found["did_you_mean"] = {b: anti for b, (_, anti) in hints.items()}
+            found["suggestion"] = " ".join(
+                f"This model's particles.py names the antiparticle of {name} "
+                f"'{anti}', not '{b}': write {anti}."
+                for b, (name, anti) in hints.items()) + " " + found["suggestion"]
+        return found
 
     # 2. No diagrams found for the requested process.
     if _NO_DIAGRAM_RE.search(raw):
