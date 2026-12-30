@@ -1165,7 +1165,7 @@ def test_tool_submits_when_asked(tmp_path: Path):
         tool = CMSSWJobSubmitTool(base_directory=str(tmp_path))
         result = json.loads(tool.execute(
             cfg_file=str(cfg), cmssw_release="CMSSW_12_4_8",
-            scram_arch="el8_amd64_gcc10", n_jobs=2, submit=True,
+            scram_arch="el8_amd64_gcc10", n_jobs=2, submit=True, allow_untested=True,
             allow_nonshared_submit_dir=True))
     finally:
         mod.subprocess.run = original
@@ -1201,7 +1201,8 @@ def test_tool_one_cluster_per_job_dir_and_no_repeated_seeds(tmp_path: Path):
         out = CMSSWJobSubmitTool(base_directory=str(tmp_path)).execute(**dict(dict(
             cfg_file=str(the_cfg), cmssw_release="CMSSW_12_4_14_patch3",
             scram_arch="el8_amd64_gcc10", n_jobs=3, first_seed=first_seed,
-            job_dir=job_dir, submit=True, allow_nonshared_submit_dir=True), **kw))
+            job_dir=job_dir, submit=True, allow_nonshared_submit_dir=True,
+            allow_untested=True), **kw))
         return out if out.startswith("Error") else json.loads(out)
 
     original = mod.subprocess.run
@@ -1310,7 +1311,7 @@ def test_tool_reports_missing_condor_binary(tmp_path: Path):
         tool = CMSSWJobSubmitTool(base_directory=str(tmp_path))
         result = json.loads(tool.execute(
             cfg_file=str(cfg), cmssw_release="CMSSW_12_4_8",
-            scram_arch="el8_amd64_gcc10", submit=True,
+            scram_arch="el8_amd64_gcc10", submit=True, allow_untested=True,
             allow_nonshared_submit_dir=True))
     finally:
         mod.subprocess.run = original
@@ -2096,7 +2097,7 @@ def test_remote_submit_rsyncs_flat_and_exports_proxy(tmp_path: Path):
         tool = CMSSWJobSubmitTool(base_directory=str(tmp_path))
         result = json.loads(tool.execute(
             cfg_file=str(cfg), cmssw_release="CMSSW_10_6_17_patch1",
-            scram_arch="slc7_amd64_gcc700", n_jobs=2, submit=True,
+            scram_arch="slc7_amd64_gcc700", n_jobs=2, submit=True, allow_untested=True,
             remote_host="user@login.example.org", remote_dir="~/jobs",
             proxy_path="/home/user/jobs/x509up", ssh_key="~/.ssh/id_test",
             required_os="rhel7", use_apptainer_image=False,
@@ -2122,6 +2123,84 @@ class _Proc:
         self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
 
 
+def test_production_needs_a_passed_test(tmp_path: Path):
+    """A production is refused until a test of the same steps has passed."""
+    cfg = _write_cfg(tmp_path)
+    cluster, calls = [500], []
+
+    def fake_run(cmd, **kw):
+        if cmd and cmd[0] == "condor_submit":
+            cluster[0] += 1
+            calls.append(kw.get("cwd"))
+            return _Proc(f"1 job(s) submitted to cluster {cluster[0]}.")
+        return _Proc()
+
+    def submit(job_dir, **kw):
+        out = CMSSWJobSubmitTool(base_directory=str(tmp_path)).execute(**dict(dict(
+            cfg_file=str(cfg), cmssw_release="CMSSW_12_4_16",
+            scram_arch="el8_amd64_gcc10", n_jobs=40, events_per_job=250,
+            first_seed=3000, job_dir=job_dir, submit=True,
+            allow_nonshared_submit_dir=True), **kw))
+        return out if out.startswith("Error") else json.loads(out)
+
+    def job_log(cluster_id, rc=0):
+        """The real LPC test job's log (2026-12-30), renumbered."""
+        text = _TEST_ULOG.read_text().replace("5335131", str(cluster_id))
+        return text.replace("(return value 0)", f"(return value {rc})")
+
+    original = mod.subprocess.run
+    mod.subprocess.run = fake_run
+    try:
+        # No test at all: refused before anything is written.
+        out = submit("jobs/lq")
+        assert out.startswith("Error: No passed test of these steps"), out[:300]
+        assert "No test of these steps is recorded" in out and "allow_untested" in out
+        assert not (tmp_path / "jobs" / "lq").exists() and not calls
+
+        # The test, with job_dir already ending in /test (as the agent passed
+        # it at LPC): used as it is, not nested into test/test.
+        t = submit("jobs/lq/test", test_events=10)
+        assert t["job_dir"].endswith("jobs/lq/test"), t["job_dir"]
+        test_dir = tmp_path / "jobs" / "lq" / "test"
+        assert not (test_dir / "test").exists()
+
+        out = submit("jobs/lq")
+        assert "cluster 501 in jobs/lq/test: no job log yet" in out, out[:600]
+
+        # Exit code 0, but the output has not come back.
+        (test_dir / "logs" / "job.501.log").write_text(job_log(501))
+        out = submit("jobs/lq")
+        assert "exit code 0, but" in out and "did not come back" in out, out[:600]
+
+        # Output back: the production goes, and says which test vouched for it.
+        names, _ = mod._jdl_outputs(str(test_dir))
+        (test_dir / names[0]).write_bytes(b"x" * 100)
+        r = submit("jobs/lq")
+        assert r["cluster_id"] == "502", r
+        assert r["tested_by"] == {"job_dir": "jobs/lq/test", "cluster_id": "501",
+                                  "time": r["tested_by"]["time"]}, r
+        rec = json.loads((tmp_path / "jobs/lq" / mod.SUBMISSION_RECORD).read_text())
+        assert rec["steps_signature"] == t["steps_signature"] == r["steps_signature"]
+
+        # Another cfg content is another job: that test does not cover it.
+        cfg.write_text(cfg.read_text() + "\n# edited\n")
+        out = submit("jobs/lq2", first_seed=4000)
+        assert "No test of these steps is recorded" in out, out[:600]
+        # Its test fails: named, with its exit code.
+        submit("jobs/lq2", first_seed=4000, test_events=10)     # -> jobs/lq2/test
+        (tmp_path / "jobs/lq2/test/logs/job.503.log").write_text(job_log(503, rc=1))
+        out = submit("jobs/lq2", first_seed=4000)
+        assert "cluster 503 in jobs/lq2/test: ended with exit code 1" in out, out[:600]
+        # allow_untested submits anyway, with a warning naming what was found.
+        r = submit("jobs/lq2", first_seed=4000, allow_untested=True)
+        assert r["cluster_id"] == "504" and "tested_by" not in r, r
+        assert any("allow_untested=True" in w and "exit code 1" in w
+                   for w in r["warnings"]), r
+    finally:
+        mod.subprocess.run = original
+    print("[OK] test_production_needs_a_passed_test")
+
+
 def _fake_remote(probe_stdout="@@END\n", probe_rc=0, calls=None):
     """ssh/rsync stand-in for a remote submission: probe, prep, rsync, submit."""
     def fake(cmd, **kw):
@@ -2141,7 +2220,7 @@ def _remote_submit_call(tmp_path, **extra):
     args = dict(cfg_file=str(cfg), cmssw_release="CMSSW_12_4_8",
                 scram_arch="el8_amd64_gcc10", submit=True,
                 remote_host="lpc", proxy_path="/home/u/x509up",
-                allow_nonshared_submit_dir=True)
+                allow_nonshared_submit_dir=True, allow_untested=True)
     args.update(extra)
     orig = mod._probe_proxy
     mod._probe_proxy = lambda proxy, ssh=None, now=None: _fake_info(150, 150)
@@ -2419,7 +2498,7 @@ def test_tool_refuses_submit_on_short_proxy(tmp_path: Path):
     mod.subprocess.run = lambda cmd, **kw: (calls.append(cmd), _Done())[1]
     try:
         tool = CMSSWJobSubmitTool(base_directory=str(tmp_path))
-        kw = dict(cfg_file=str(cfg), cmssw_release="CMSSW_12_4_8",
+        kw = dict(cfg_file=str(cfg), cmssw_release="CMSSW_12_4_8", allow_untested=True,
                   scram_arch="el8_amd64_gcc10", n_jobs=2,
                   proxy_path="/tmp/x509up_u1",
                   allow_nonshared_submit_dir=True)
@@ -2468,7 +2547,7 @@ def test_tool_premix_needs_voms(tmp_path: Path):
         r = CMSSWJobSubmitTool(base_directory=str(tmp_path)).execute(
             cfg_file=str(cfg), cmssw_release="CMSSW_12_4_8",
             scram_arch="el8_amd64_gcc10", proxy_path="/tmp/x509up_u1",
-            submit=True, allow_nonshared_submit_dir=True)
+            submit=True, allow_nonshared_submit_dir=True, allow_untested=True)
     finally:
         mod._probe_proxy = orig
     assert r.startswith("Error:") and "VOMS attributes" in r
@@ -2674,7 +2753,8 @@ def test_schedd_is_recorded_and_found_again(tmp_path: Path):
     try:
         r = json.loads(CMSSWJobSubmitTool(base_directory=str(tmp_path)).execute(
             cfg_file="gs_cfg.py", cmssw_release="CMSSW_12_4_8", scram_arch="el8_amd64_gcc10",
-            job_dir="jobs", submit=True, allow_nonshared_submit_dir=True))
+            job_dir="jobs", submit=True, allow_nonshared_submit_dir=True,
+            allow_untested=True))
         assert r["cluster_id"] == "4242" and r["schedd_name"] == "lpcschedd6.fnal.gov", r
         rec = json.loads((tmp_path / "jobs" / mod.SUBMISSION_RECORD).read_text())
         assert rec["schedd_name"] == "lpcschedd6.fnal.gov"
@@ -2751,6 +2831,7 @@ def main():
         test_status_tool_reads_the_job_log,
         test_status_tool_done_from_the_job_log,
         test_status_tool_lists_the_outputs,
+        test_production_needs_a_passed_test,
         test_tool_events_and_one_job_test,
         test_tool_submits_when_asked,
         test_tool_one_cluster_per_job_dir_and_no_repeated_seeds,

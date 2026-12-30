@@ -173,7 +173,16 @@ negligible. Therefore:
    `CondorJobStatusTool(job_dir="<job_dir>/test")`, then submit the production
    without `test_events`. Unlike `use_condor=False`, this tests the worker's
    environment too: file transfer, the container, the proxy. A chain bug costs
-   one job instead of N.
+   one job instead of N. Pass the production's `job_dir` with `test_events`. A
+   `job_dir` that already ends in `/test` is used as it is: at LPC
+   `job_dir=".../test"` used to give `.../test/test`. The tool enforces the
+   order: a production is refused ("No passed test of these steps") until a
+   test of the same steps has passed. "The same steps" means the same cfg
+   contents, releases and arches (`steps_signature`), wherever the test's
+   `job_dir` is. "Passed" means its job log shows exit code 0 and its outputs
+   came back non-empty. The production's result names the test in
+   `tested_by`. `allow_untested=True` overrides; use it only when the user
+   asks.
 2. **Is every input reachable from the worker?** Gridpack, fragment, and any
    input file: transferred, on `/cvmfs`, or via xrootd. Heed the tool's
    reachability warnings — they are the commonest batch-only failure.

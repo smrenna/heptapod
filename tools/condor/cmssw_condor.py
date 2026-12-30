@@ -1090,6 +1090,60 @@ def _seed_clashes(
     return same, other, next_free
 
 
+def _steps_signature(cfg_paths: List[str], releases: List[Tuple[str, str]]) -> str:
+    """
+    What a test vouches for: each cfg's content with its release and arch, in
+    order. Events, seeds, job_dir and the cfgs' paths are left out -- a test
+    runs the same cfgs on fewer events, and regenerated cfgs with the same
+    content are the same job.
+    """
+    import hashlib
+    parts = []
+    for path, (rel, arch) in zip(cfg_paths, releases):
+        with open(path, "rb") as fh:
+            parts.append([hashlib.sha256(fh.read()).hexdigest(), rel, arch])
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
+
+
+def _test_verdict(base_directory: str, entry: Dict[str, Any]) -> Tuple[bool, str]:
+    """
+    Whether the one-job test in this submission-log entry passed: its job log
+    shows the job terminated with exit code 0, and (for a local submission)
+    each output came back non-empty. -> (passed, what was found).
+    """
+    jd = os.path.join(base_directory, entry.get("job_dir") or "")
+    cluster = entry.get("cluster_id")
+    where = f"cluster {cluster or '(id unknown)'} in {entry.get('job_dir')}"
+    if not cluster:
+        return False, f"{where}: condor_submit reported no cluster id"
+    ulog = os.path.join(jd, "logs", f"job.{cluster}.log")
+    try:
+        with open(ulog, errors="replace") as fh:
+            job = _parse_user_log(fh.read(), str(cluster)).get("0", {})
+    except OSError:
+        how = ("CondorJobStatusTool(job_dir=...) copies the remote logs"
+               if entry.get("remote_host") else "it has not started")
+        return False, f"{where}: no job log yet ({how})"
+    status = job.get("status")
+    if status != "completed":
+        extra = f": {job['hold_reason']}" if job.get("hold_reason") else ""
+        return False, f"{where}: {status or 'not started'}{extra}"
+    if job.get("exit_code") != "0":
+        why = (f"exit code {job['exit_code']}" if job.get("exit_code")
+               else f"signal {job.get('signal', '?')}")
+        return False, f"{where}: ended with {why}"
+    names, _ = _jdl_outputs(jd)
+    if names and not entry.get("remote_host"):
+        rep = _output_report(jd, base_directory, names, 1,
+                             [{"proc": "0", "status": "completed", "exit_code": "0"}],
+                             _parse_record_time(entry.get("time")))
+        short = [n for n, o in rep.items() if o["present"] < o["expected"]]
+        if short:
+            return False, (f"{where}: exit code 0, but {', '.join(short)} did not "
+                           "come back (or came back empty)")
+    return True, f"{where}: exit code 0, outputs back"
+
+
 class CMSSWJobSubmitTool(BaseTool):
     """
     Prepare a `cmsRun` job for HTCondor -- the default execution mode for
@@ -1141,6 +1195,14 @@ class CMSSWJobSubmitTool(BaseTool):
     seeds overlap an earlier one of the same generation cfg is refused (the
     same events again; allow_seed_overlap=True overrides), and an overlap with
     another cfg is a warning. Both name the first free seed.
+
+    Test before production: a production (submit=True, no test_events) is
+    refused unless a one-job test of the same steps passed -- the same cfg
+    contents, releases and arches (`steps_signature` in the record), found
+    through condor_submissions.jsonl wherever its job_dir is, whose job log
+    shows exit code 0 and whose outputs came back non-empty. The result names
+    it in `tested_by`. allow_untested=True overrides. A test goes in
+    <job_dir>/test, or in job_dir itself when that already ends in /test.
 
     Input:
         cfg_file: path to the cmsRun python config (as produced by
@@ -1202,7 +1264,9 @@ class CMSSWJobSubmitTool(BaseTool):
         "that directory (no EOS stage-out), kept apart from the production. "
         "Submitted with submit=True like the real cluster; follow it with "
         "CondorJobStatusTool(job_dir=<job_dir>/test), then submit the "
-        "production without test_events.",
+        "production without test_events: pass the production's job_dir here "
+        "too (a job_dir already ending in /test is used as it is). The "
+        "production is refused until this test has passed (allow_untested).",
     )
     output_files: Optional[List[str]] = RuntimeField(
         default=None,
@@ -1279,6 +1343,13 @@ class CMSSWJobSubmitTool(BaseTool):
         description="Submit although an earlier production of the same "
         "generation cfg (condor_submissions.jsonl) used some of these seeds. "
         "Those jobs repeat its events exactly.",
+    )
+    allow_untested: bool = RuntimeField(
+        default=False,
+        description="Submit a production although no one-job test of the same "
+        "steps (same cfg contents, releases and arches) is recorded as passed: "
+        "exit code 0 in its job log and its outputs back. Without it such a "
+        "production is refused; submit the test first (test_events=10).",
     )
     steps: Optional[List[Dict[str, str]]] = RuntimeField(
         default=None,
@@ -1511,7 +1582,9 @@ class CMSSWJobSubmitTool(BaseTool):
                 transfer_in.append(premix_list_path)
 
         job_dir = self.job_dir or "condor_jobs"
-        if test:
+        # A test goes in <job_dir>/test, unless job_dir already names it: seen
+        # at LPC (2026-12-30), job_dir=".../test" gave ".../test/test".
+        if test and os.path.basename(os.path.normpath(job_dir)) != "test":
             job_dir = os.path.join(job_dir, "test")
         if not os.path.isabs(job_dir):
             job_dir = os.path.join(self.base_directory, job_dir)
@@ -1636,6 +1709,48 @@ class CMSSWJobSubmitTool(BaseTool):
                        " (another cfg: fine for a different process, repeated "
                        "events if it is the same one)")
                     + f". first_seed={next_free} is free.")
+        # A production only after a passed one-job test of the same steps.
+        # Seen at LPC (2026-12-30): the test and the production went to
+        # unrelated job_dirs, and nothing but the prompt asked for the test
+        # first. The test is found through condor_submissions.jsonl by its
+        # steps_signature, wherever its job_dir is, and judged from its own
+        # job log and returned files.
+        releases = ([(st["cmssw_release"], st["scram_arch"]) for st in chain]
+                    if chain else [(self.cmssw_release, self.scram_arch)] * len(cfg_paths))
+        signature = _steps_signature(cfg_paths, releases)
+        tested_by = None
+        if self.use_condor and self.submit and not test:
+            tests = [e for e in _read_submission_log(log_path)
+                     if e.get("test") and e.get("steps_signature") == signature]
+            found = [(e, *_test_verdict(self.base_directory, e))
+                     for e in reversed(tests)]
+            passed = [(e, what) for e, ok, what in found if ok]
+            if passed:
+                tested_by = {"job_dir": passed[0][0].get("job_dir"),
+                             "cluster_id": passed[0][0].get("cluster_id"),
+                             "time": passed[0][0].get("time")}
+            elif not self.allow_untested:
+                seen = ("Tests of these steps: "
+                        + "; ".join(what for _, _, what in found[:3]) + "."
+                        if found else
+                        f"No test of these steps is recorded in {SUBMISSION_LOG}.")
+                return self.format_error(
+                    error="No passed test of these steps",
+                    reason=("A production is submitted only after a one-job test of "
+                            "the same steps (same cfg contents, releases and arches) "
+                            "ended with exit code 0 and returned its outputs. " + seen),
+                    context="Nothing was written or submitted.",
+                    suggestion=(
+                        "Submit the test: these arguments with test_events=10 (it goes "
+                        f"to {os.path.relpath(job_dir, self.base_directory)}/test); "
+                        "follow it with CondorJobStatusTool(job_dir=<that dir>) until "
+                        "done; then call this again. allow_untested=True submits "
+                        "without a test."))
+            else:
+                warnings.append(
+                    "allow_untested=True: no passed test of these steps is recorded"
+                    + (f" ({'; '.join(what for _, _, what in found[:3])})" if found else "")
+                    + ". A fault in the chain shows up in every job.")
         if self.use_condor and not self.allow_nonshared_submit_dir:
             dir_error = _check_submit_dir(job_dir)
             if dir_error:
@@ -1809,7 +1924,9 @@ class CMSSWJobSubmitTool(BaseTool):
                 f"A one-job test of the whole chain on {events} events, in "
                 f"{job_dir}: its outputs come back there and are not part of "
                 "the production. Check it (CondorJobStatusTool with this "
-                "job_dir), then submit the production without test_events.")
+                "job_dir), then submit the production without test_events, with "
+                "the same steps. The production is refused until this test has "
+                "ended with exit code 0 and returned its outputs.")
 
         if not self.use_condor:
             result["written"] = written
@@ -1863,6 +1980,9 @@ class CMSSWJobSubmitTool(BaseTool):
         written["jdl"] = jdl_path
 
         result["written"] = written
+        result["steps_signature"] = signature
+        if tested_by:
+            result["tested_by"] = tested_by
         if remote:
             result["remote"] = {"host": self.remote_host, "dir": rdir}
 
@@ -1891,6 +2011,7 @@ class CMSSWJobSubmitTool(BaseTool):
                 "job_dir": os.path.relpath(job_dir, self.base_directory),
                 "first_seed": first_seed, "last_seed": last_seed,
                 "n_jobs": n_jobs, "test": test, "generator_cfg": generator_cfg,
+                "steps_signature": signature,
                 "remote_host": self.remote_host or None,
                 "remote_dir": rdir,
             }
