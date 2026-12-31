@@ -317,56 +317,11 @@ EDM format:
 cmsDriver.py --eventcontent NANOAODSIM --datatier NANOAODSIM --step NANO ...
 ```
 
-## 7. From flat NanoAOD to a resonance mass, with the tools
+## 7. After NanoAOD
 
-The chain, for X X~ → (l j)(l j) (e.g. a leptoquark pair):
-
-1. `NanoAODToJSONLTool(input_files=[all jobs], output_path=ev.jsonl,
-   gen_output_path=gen.jsonl)`, with `input_files` the `files` list in
-   `CondorJobStatusTool(job_dir=...)`'s `outputs`. The reco leptons and photons are also listed
-   in `data.particles` with an integer `id`; jets stay in `data.jets`.
-   `gen.jsonl` holds `GenPart` as `data.particles`.
-2. `CutflowTool(events_path=ev.jsonl, cuts=[...])` for the cut flow.
-   `ApplySelectionTool` reads generator records and Delphes ROOT, not this
-   JSONL. Cutflow writes no filtered file. Events without two leptons and two
-   jets fail in step 5 and are counted in `n_failed`.
-3. `GetHardestNTool(n_hardest=2, pdgids=[11, -11])`, which gives the leptons.
-4. `GetHardestNJetsTool(n_hardest=100)`, which makes a jets-only file;
-   `FilterByDeltaRTool([leptons, jets], delta_r_threshold=0.4,
-   filter_mode="remove_second", apply_to_arrays=[1])`; then
-   `GetHardestNJetsTool(n_hardest=2)` on the cleaned jets.
-5. `ResonanceReconstructionTool([leptons, jets], template="two_body_symmetric",
-   pairing=..., reference_mass=...)` with `pairing` `"leading"`,
-   `"min_delta_r"`, or `"balanced"` (with `min_delta_r=0.4`). Its `summary`
-   gives the median, the 68% width and the fraction within 10% of
-   `reference_mass`.
-6. Truth: `CalculateInvariantMassTool(input_file=gen.jsonl, pdgids=[X],
-   particle_indices=[-1], reference_mass=...)`, whose `summary` is computed
-   the same way.
-7. `RecastLinterTool`, if you run it, takes paths relative to the tool
-   server's base directory, which is on LPC when the tools are served from
-   there, not the directory you write plots in. Give it as `histogram_path`
-   the `output_path` of `NormalizedHistogramTool` (or a HEPData-style
-   YAML/JSON with `dependent_variables`), with `raw_selected_total` the sum
-   of its `raw_counts` (`n_entries` also counts values outside the range):
-   then it checks the normalisation. A summary JSON of your own is neither
-   and is not read. Report every `warn` in its `checks`. In the 2026-12-30
-   run, `histogram_path="plots/summary.json"`, a laptop file, gave
-   `histogram 'plots/summary.json' not found; cannot check normalization.`,
-   and the final report did not mention it.
-
-Quiet failures seen at LPC (2026-12-25, 1 TeV S1 → e u, 10 000 events):
-
-- **NanoAOD's jets include the electrons.** Without step 4, the two
-  "leading jets" are often the electrons themselves. `min_delta_r` then pairs
-  each electron with its own jet: the median was 49 GeV, against 979 GeV with
-  the jets cleaned (`balanced`).
-- **Clean jets from a jets-only file.** `FilterByDeltaRTool` and
-  `ResonanceReconstructionTool` read `data.particles` before `data.jets`, so
-  `ev.jsonl` itself, which has both, reads as leptons.
-- **Use the last generator copy.** NanoAOD rounds the hard-process copy's
-  mass: index 0 gave 395 distinct masses in 10 000 events, the last copy
-  (`[-1]`) 9656.
+The analysis is not part of the production: the `analysis` skill takes it
+from the flat NanoAOD files. Pass `NanoAODToJSONLTool` the `files` list in
+`CondorJobStatusTool(job_dir=...)`'s `outputs` as `input_files`.
 
 ## Environment and checklist
 

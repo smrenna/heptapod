@@ -254,7 +254,7 @@ See the [source installation guide](docs/usage.md#installing-from-source) for mo
 - **Examples:** [API setup and demo guide](examples/README.md), [symbolic calculations](examples/eda/), [diagram enumeration and NDA](examples/nda/), [leptoquark simulation](examples/sim/s1_lq_rr/), [Lagrangian extraction from a paper](examples/lagrangian_extraction/).
 - **Tools:** [tool reference](tools/README.md) and [advanced setup](docs/usage.md).
 - **Process catalogues:** [workflow and portable installation guide](docs/PROCESS_CATALOGUE.md) and [validation record](docs/PROCESS_CATALOGUE_TESTING.md).
-- **Skills:** [agent guides](skills/) for setting up external software, FeynRules model building, MadGraph workflows, Pythia run cards and main programs, Sherpa run cards, Rivet comparisons with measurements, one-loop calculations with MaRTIn and the `oneloop` bundle, and CMS production (CMSSW samples from a UFO, reproducing central datasets, HTCondor and CMS Connect batch jobs), including common pitfalls and worked templates. The [skills guide](docs/usage.md#skills) explains how each harness surfaces them.
+- **Skills:** [agent guides](skills/) for setting up external software, FeynRules model building, MadGraph workflows, Pythia run cards and main programs, Sherpa run cards, Rivet comparisons with measurements, resonance reconstruction from reco-level events with the analysis tools, one-loop calculations with MaRTIn and the `oneloop` bundle, and CMS production (CMSSW samples from a UFO, reproducing central datasets, HTCondor and CMS Connect batch jobs), including common pitfalls and worked templates. The [skills guide](docs/usage.md#skills) explains how each harness surfaces them.
 
 ## Contributing
 
