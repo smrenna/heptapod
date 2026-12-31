@@ -130,7 +130,7 @@ def test_pythia_only_chain(tmp_path: Path):
         events_per_job=250, job_dir="jobs/DYto2E", submit=False,
         allow_nonshared_submit_dir=True))
     assert j["status"] == "ok", j
-    assert (j["seeds"], j["events_per_job"]) == ([1000, 1001, 1002, 1003], 250)
+    assert (j["seeds"], j["events_per_job"]) == ({"first": 1000, "last": 1003}, 250)
     jdl = Path(j["written"]["jdl"]).read_text()
     assert "tar.xz" not in jdl and "DYto2E_NanoAOD_$(Process).root" in jdl
     wrapper = Path(j["written"]["wrapper"]).read_text()

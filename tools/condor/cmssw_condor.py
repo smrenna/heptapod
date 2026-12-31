@@ -1913,7 +1913,9 @@ class CMSSWJobSubmitTool(BaseTool):
             "mode": "condor" if self.use_condor else "local",
             "container_image": image,
             "container_os": os_tag,
-            "seeds": [self.first_seed + i for i in range(n_jobs)][:10],
+            # job N uses first + N. Before 2026-12-30 a list cut at 10 seeds,
+            # which hid the end of a 40-job production's range.
+            "seeds": {"first": self.first_seed, "last": self.first_seed + n_jobs - 1},
             "n_jobs": n_jobs if self.use_condor else 1,
             "events_per_job": events,
             "job_dir": job_dir,

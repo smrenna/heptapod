@@ -302,8 +302,11 @@ def test_lq_chain_through_the_analysis_tools():
                  reference_mass=1000.0)
         assert abs(r["summary"]["median"] - 1000.0) < 0.01, r
         assert r["summary"]["fraction_in_window"] == 1.0, r
+        # events by particle count, not one entry per event
+        assert r["particles_per_event"] == {"1": r["n_events"]}, r
+        assert "n_particles_per_event" not in r, r
 
-        # 'balanced' on events with neither 2 nor 4 objects (here 6): refused,
+        # 'balanced' on events without 4 objects (here 6): refused,
         # nothing written (the 2026-12-30 run: 9201 of 10 000 events failed).
         out = ResonanceReconstructionTool(base_directory=tmp).execute(
             particle_arrays=["e2.jsonl", "j2.jsonl", "e2.jsonl"],
@@ -316,7 +319,7 @@ def test_lq_chain_through_the_analysis_tools():
                  particle_arrays=["e2.jsonl", "j2.jsonl", "e2.jsonl"],
                  template="two_body_symmetric", output_prefix="six",
                  allow_partial_balanced=True)
-        assert r["n_events_failed"] == 3 and "neither 2 nor 4" in r["warning"], r
+        assert r["n_events_failed"] == 3 and "did not have 4 objects" in r["warning"], r
         assert np.isnan(np.load(Path(tmp) / r["data_paths"]["m1"])).all()
         h = {x["observable"]: x for x in r["histograms"]}["m1"]
         assert h["counts"] == [] and h["not_filled"] == 3, h

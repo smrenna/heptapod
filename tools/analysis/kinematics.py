@@ -44,7 +44,8 @@ class CalculateInvariantMassTool(BaseTool):
 
     Output:
     - .npy file with invariant masses (shape: (N_events,) for multi-event, scalar for single event)
-    - JSON summary with statistics
+    - JSON summary with statistics, and particles_per_event: the number of
+      events by how many particles were combined, e.g. {"1": 10000}
 
     Formula: M^2 = (sum E)^2 - (sum px)^2 - (sum py)^2 - (sum pz)^2
     """
@@ -276,7 +277,11 @@ class CalculateInvariantMassTool(BaseTool):
                 "min_mass": float(np.min(masses_array)),
                 "max_mass": float(np.max(masses_array)),
                 "masses_shape": list(masses_array.shape),
-                "n_particles_per_event": n_particles
+                # events by number of particles combined: {"1": 10000}. Before
+                # 2026-12-30 a list with one entry per event (10 000 ones in
+                # the LPC leptoquark run, ~20 KB of the agent's context).
+                "particles_per_event": {str(k): n_particles.count(k)
+                                        for k in sorted(set(n_particles))},
             }
             if masses_array.ndim == 1 and masses_array.size > 1:
                 # median, 68% width and the in-window fraction, computed as

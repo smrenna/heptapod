@@ -55,9 +55,11 @@ class ResonanceReconstructionTool(BaseTool):
     Optional:
     - max_k: Maximum k-body multiplicity (for n_body_all_pairs, default: 2)
     - pairing (two_body_symmetric): how the two candidates are formed
-      * "balanced" (default): of all disjoint pairings of the 2 or 4 objects,
-        the one minimising |m1-m2|. Without min_delta_r this includes
-        lepton+lepton / jet+jet pairings; set min_delta_r to exclude them.
+      * "balanced" (default): of the three disjoint pairings of an event's 4
+        objects, the one minimising |m1-m2|. An event with any other number
+        of objects, 2 included (one pair is not two candidates), has none.
+        Without min_delta_r this includes lepton+lepton / jet+jet pairings;
+        set min_delta_r to exclude them.
       * "leading": exactly two arrays (e.g. leptons, jets); the two leading
         (highest-pT) objects of each, leading with leading and second with
         second: (a1,b1), (a2,b2).
@@ -73,7 +75,8 @@ class ResonanceReconstructionTool(BaseTool):
     - min_delta_r: Minimum Delta R separation constraint (default: None = no constraint)
       * **IMPORTANT:** Only checks Delta R between objects from DIFFERENT arrays
       * Does NOT constrain objects within the same array
-      * When specified with multiple arrays, requires at least one cross-array pair
+      * When specified with multiple arrays, requires at least one cross-array pair,
+        also in an event where one of the arrays is empty
       * Example: For leptoquark reconstruction with [leptons.jsonl, jets.jsonl]:
         - min_delta_r=0.4 ensures each lepton-jet pair has ΔR > 0.4
         - Leptons can be arbitrarily close to each other (same array)
@@ -85,7 +88,8 @@ class ResonanceReconstructionTool(BaseTool):
       "status": "ok",
       "template": "...",
       "n_arrays": ...,
-      "n_total_objects": ...,
+      "n_total_objects": ...,          # mean objects per event, 2 decimals
+      "objects_per_event": {"4": ..., "3": ...},   # events by object count
       "n_events_analyzed": ...,
       "n_events_successful": ...,
       "n_events_failed": ...,
@@ -96,8 +100,8 @@ class ResonanceReconstructionTool(BaseTool):
     }
     An event with no candidate is NaN in the .npy files (data_paths) and is
     not filled in the histograms; each histogram's not_filled counts them.
-    pairing='balanced' is refused when most events hold neither 2 nor 4
-    objects (allow_partial_balanced=True runs it anyway).
+    pairing='balanced' is refused when most events do not hold 4 objects
+    (allow_partial_balanced=True runs it anyway).
 
     summary entries: n, n_failed (events with no candidate), median, p16, p84,
     width_68 (half the 16-84% range), mean, std, and with reference_mass
@@ -215,8 +219,8 @@ class ResonanceReconstructionTool(BaseTool):
     )
     allow_partial_balanced: bool = RuntimeField(
         default=False,
-        description="Run pairing='balanced' although most events hold neither 2 "
-        "nor 4 objects (those events get no candidate). Leave False: select two "
+        description="Run pairing='balanced' although most events do not hold 4 "
+        "objects (those events get no candidate). Leave False: select two "
         "leptons and two jets first (GetHardestNTool, GetHardestNJetsTool)."
     )
     reference_mass: Optional[float] = RuntimeField(
@@ -434,7 +438,8 @@ class ResonanceReconstructionTool(BaseTool):
         3. For each pairing, compute m1, m2
         4. Choose pairing that minimizes |m1 - m2|
         5. Output: m1, m2, m_min, m_max per event, NaN where an event has no
-           candidate (m2 alone for an event of two objects, one pair)
+           pair of candidates (any count but 4 objects, or no pairing passes
+           min_delta_r)
         """
         m1_list = []
         m2_list = []
@@ -475,13 +480,15 @@ class ResonanceReconstructionTool(BaseTool):
                     [(0, 2), (1, 3)],
                     [(0, 3), (1, 2)]
                 ]
-            elif n_objects == 2:
-                pairings = [[(0, 1)]]
             else:
-                # Only 2 or 4 objects pair up. Any other count marks this
-                # event failed (NaN, counted in n_events_failed) instead of
-                # ending the whole sample: seen at LPC (2026-12-25), one event
-                # with 2 electrons and 1 jet stopped 10 000.
+                # Only 4 objects make two candidates. Any other count marks
+                # this event failed (NaN, counted in n_events_failed) instead
+                # of ending the whole sample: seen at LPC (2026-12-25), one
+                # event with 2 electrons and 1 jet stopped 10 000. Two objects
+                # are one pair, not two candidates: before 2026-12-30 they
+                # filled m1 alone, and in the LPC leptoquark run 21 events with
+                # no electron and two jets gave m1 = m(jj), so 'balanced'
+                # counted 9416 successes where 'leading' counted 9395.
                 m1_list.append(np.nan)
                 m2_list.append(np.nan)
                 m_min_list.append(np.nan)
@@ -515,8 +522,10 @@ class ResonanceReconstructionTool(BaseTool):
 
                     # If min_delta_r is specified and we have multiple arrays,
                     # require at least one cross-array pair (otherwise we're just
-                    # pairing leptons with leptons and jets with jets, which is wrong)
-                    if len(np.unique(array_indices)) > 1 and not has_cross_array_pair:
+                    # pairing leptons with leptons and jets with jets, which is wrong).
+                    # The arrays given count, not the arrays present in this event:
+                    # an event whose lepton array is empty has no lepton-jet pair.
+                    if len(self.particle_arrays) > 1 and not has_cross_array_pair:
                         valid_pairing = False
 
                     if not valid_pairing:
@@ -530,15 +539,8 @@ class ResonanceReconstructionTool(BaseTool):
                     masses.append(mass)
 
                 # Calculate asymmetry
-                if len(masses) == 2:
-                    asymmetry = abs(masses[0] - masses[1])
-                    avg_mass = (masses[0] + masses[1]) / 2.0
-                elif len(masses) == 1:
-                    asymmetry = 0.0
-                    avg_mass = masses[0]
-                else:
-                    asymmetry = float('inf')
-                    avg_mass = 0.0
+                asymmetry = abs(masses[0] - masses[1])
+                avg_mass = (masses[0] + masses[1]) / 2.0
 
                 # Choose best pairing: minimize asymmetry, then maximize average mass (tiebreaker)
                 is_better = False
@@ -554,16 +556,10 @@ class ResonanceReconstructionTool(BaseTool):
 
             # Store best pairing
             if best_pairing is not None:
-                if len(best_pairing) == 2:
-                    m1_list.append(best_pairing[0])
-                    m2_list.append(best_pairing[1])
-                    m_min_list.append(min(best_pairing))
-                    m_max_list.append(max(best_pairing))
-                elif len(best_pairing) == 1:
-                    m1_list.append(best_pairing[0])
-                    m2_list.append(np.nan)
-                    m_min_list.append(best_pairing[0])
-                    m_max_list.append(best_pairing[0])
+                m1_list.append(best_pairing[0])
+                m2_list.append(best_pairing[1])
+                m_min_list.append(min(best_pairing))
+                m_max_list.append(max(best_pairing))
             else:
                 # No valid pairing found (e.g., all pairings failed Delta R cut)
                 m1_list.append(np.nan)
@@ -755,22 +751,24 @@ class ResonanceReconstructionTool(BaseTool):
             events = self._load_and_merge_arrays(self.particle_arrays)
             print(f"Loaded {len(events)} events")
 
-            # Calculate total objects per event (for reporting)
-            n_total_objects = int(np.mean([len(ev["objects"]) for ev in events]))
+            # Objects per event (for reporting): the mean, which int() made 3
+            # for the 2026-12-30 LPC run's 3.94, and the events by count.
+            sizes = [len(ev["objects"]) for ev in events]
+            n_total_objects = round(float(np.mean(sizes)), 2) if sizes else 0.0
+            objects_per_event = {str(k): sizes.count(k) for k in sorted(set(sizes))}
 
-            # 'balanced' pairs exactly 2 or 4 objects. Before anything is
+            # 'balanced' pairs exactly 4 objects. Before anything is
             # written: refuse arrays whose events mostly hold another count.
             # The 2026-12-30 LPC run gave it every electron and every jet
             # (6 objects per event on average): 9201 of 10 000 events failed,
             # and the 799 left read as the cleanest pairing.
             if (self.template == "two_body_symmetric" and self.pairing == "balanced"
                     and events and not self.allow_partial_balanced):
-                sizes = [len(ev["objects"]) for ev in events]
-                n_bad = sum(1 for n in sizes if n not in (2, 4))
+                n_bad = sum(1 for n in sizes if n != 4)
                 if n_bad > len(events) / 2:
                     return self.format_error(
                         error="Arrays do not pair",
-                        reason=(f"pairing='balanced' pairs exactly 2 or 4 objects; "
+                        reason=(f"pairing='balanced' pairs exactly 4 objects; "
                                 f"{n_bad} of {len(events)} events "
                                 f"({100.0 * n_bad / len(events):.0f}%) hold another "
                                 f"number (on average {np.mean(sizes):.1f} per event), "
@@ -821,6 +819,7 @@ class ResonanceReconstructionTool(BaseTool):
                 "template": self.template,
                 "n_arrays": len(self.particle_arrays),
                 "n_total_objects": n_total_objects,
+                "objects_per_event": objects_per_event,
                 "n_events_analyzed": len(events),
                 "n_events_successful": n_successful,
                 "n_events_failed": n_failed,
@@ -832,9 +831,10 @@ class ResonanceReconstructionTool(BaseTool):
                 output["pairing"] = self.pairing
                 if analysis_result.get("n_wrong_count"):
                     output["warning"] = (
-                        f"{analysis_result['n_wrong_count']} event(s) had neither 2 nor 4 objects "
+                        f"{analysis_result['n_wrong_count']} event(s) did not have 4 objects "
                         "and were not reconstructed (pairing='balanced' pairs exactly "
-                        "2 or 4); they are in n_events_failed. Select events with the "
+                        "4; objects_per_event gives the counts); they are in "
+                        "n_events_failed. Select events with the "
                         "objects first, or use pairing='leading' / 'min_delta_r'.")
                 m1, m2 = results["m1"], results["m2"]
                 output["summary"] = {

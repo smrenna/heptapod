@@ -32,6 +32,7 @@ from tools.gridpack_records import (
     arch_from_name,
     identity,
     release_from_name,
+    stamp,
 )
 from tools.gridpack.gridpack_build import (
     ENV_SCRUB_LINES,
@@ -493,6 +494,9 @@ class GridpackTestEventsTool(BaseTool):
             rec = old                              # reported before: not logged twice
         else:
             try:
+                # Stamped here, not only in the log: before 2026-12-30 the
+                # result's test_record.time was null (the LPC leptoquark run).
+                rec = stamp(rec)
                 log = append_test_record(self.base_directory, rec)
                 rec = dict(rec, log=log)
                 tmp = path + ".tmp"

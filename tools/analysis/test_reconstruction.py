@@ -668,7 +668,7 @@ def test_failed_events_are_nan_and_not_filled():
 
 
 def test_balanced_refuses_unselected_arrays():
-    """'balanced' pairs exactly 2 or 4 objects: arrays whose events mostly
+    """'balanced' pairs exactly 4 objects: arrays whose events mostly
     hold another number are refused before anything is written."""
     print("Testing balanced pairing on unselected arrays...")
     test_dir = Path(test_base_dir) / "test_balanced_unselected"
@@ -692,6 +692,52 @@ def test_balanced_refuses_unselected_arrays():
     assert r["n_events_successful"] == 1 and r["n_events_failed"] == 3, r
     assert r["summary"]["m1"]["median"] == 200.0, r["summary"]
     print("  [✓] refused, and run with allow_partial_balanced=True")
+
+
+def test_balanced_needs_two_lepton_jet_candidates():
+    """With min_delta_r and two arrays, 'balanced' reconstructs the same events
+    as 'leading': two objects are one pair, not two candidates, and an event
+    whose lepton array is empty has no lepton-jet pair. Before 2026-12-30, 21
+    events of the LPC leptoquark run with no electron and two jets gave
+    m1 = m(jj), and 'balanced' counted 9416 successes to 'leading''s 9395."""
+    print("Testing balanced pairing on events without two lepton-jet pairs...")
+    test_dir = Path(test_base_dir) / "test_balanced_candidates"
+    shutil.rmtree(test_dir, ignore_errors=True)        # no output of an earlier run
+    test_dir.mkdir(parents=True)
+
+    def obj(px, py, **extra):
+        return dict(px=px, py=py, pz=0.0, E=float(np.hypot(px, py)), m=0.0, **extra)
+
+    good_l = [obj(400.0, 0.0, id=11), obj(0.0, 300.0, id=-11)]
+    good_j = [obj(-400.0, 0.0), obj(0.0, -300.0)]
+    leptons = [good_l] * 4 + [[], [good_l[0]], good_l, []]
+    jets = [good_j] * 4 + [good_j, [good_j[0]], [], good_j * 2]
+    # events 4-7: 0e+2j, 1e+1j, 2e+0j, 0e+4j
+    for name, key, rows in (("l.jsonl", "particles", leptons), ("j.jsonl", "jets", jets)):
+        with open(test_dir / name, "w") as fh:
+            for i, objs in enumerate(rows):
+                fh.write(json.dumps({"schema": "evtjsonl-1.0", "event_id": i,
+                                     "data": {key: objs}}) + "\n")
+    tool = ResonanceReconstructionTool(base_directory=str(test_dir))
+    runs = {}
+    for pairing in ("balanced", "leading"):
+        runs[pairing] = json.loads(tool.execute(
+            particle_arrays=["l.jsonl", "j.jsonl"], template="two_body_symmetric",
+            pairing=pairing, min_delta_r=0.4, output_prefix=pairing))
+    b = runs["balanced"]
+    assert b["n_events_successful"] == 4 and b["n_events_failed"] == 4, b
+    assert b["n_events_successful"] == runs["leading"]["n_events_successful"], runs
+    assert b["objects_per_event"] == {"2": 3, "4": 5}, b["objects_per_event"]
+    assert b["n_total_objects"] == 3.25, b["n_total_objects"]
+    assert "3 event(s) did not have 4 objects" in b["warning"], b["warning"]
+    m1 = np.load(test_dir / b["data_paths"]["m1"])
+    m2 = np.load(test_dir / b["data_paths"]["m2"])
+    assert np.all(np.isfinite(m1[:4])) and np.all(np.isnan(m1[4:])), m1
+    assert np.all(np.isnan(m2[4:])), m2
+    # the 4 good events: (e1 j2)(e2 j1), 490 GeV each
+    assert np.allclose(m1[:4], np.sqrt(2 * 400.0 * 300.0)), m1
+    assert b["summary"]["m1"]["n"] == b["summary"]["m2"]["n"] == 4, b["summary"]
+    print("  [✓] balanced and leading succeed on the same 4 events of 8")
 
 
 def main():
@@ -732,6 +778,7 @@ def main():
         test_error_handling()
         test_failed_events_are_nan_and_not_filled()
         test_balanced_refuses_unselected_arrays()
+        test_balanced_needs_two_lepton_jet_candidates()
 
         print()
         print("=" * 60)

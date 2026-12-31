@@ -317,6 +317,8 @@ def test_verdicts_are_recorded(tmp_path: Path):
         r = _follow(args, tmp_path)
         assert r["test_record"]["passed"] is True and r["test_record"]["mass_checked"] is True, r
         rec = latest_test_record(str(tmp_path), str(tmp_path / NAME))
+        # The result reports the logged record's time (it was null before 2026-12-30).
+        assert r["test_record"]["time"] and r["test_record"]["time"] == rec["time"], (r, rec)
         assert rec["passed"] and rec["scram_arch"] == "el8_amd64_gcc10"
         assert rec["cmssw_release"] == "CMSSW_12_4_8" and rec["n_events"] == 5
         assert rec["tarball"] == str((tmp_path / NAME).resolve())

@@ -65,11 +65,18 @@ def identity(path: str) -> Dict[str, Any]:
     return {"tarball": real, "size": st.st_size, "mtime_ns": st.st_mtime_ns}
 
 
-def append_test_record(base_directory: str, record: Dict[str, Any]) -> str:
-    """Append one record to the log in base_directory; returns the log's path."""
+def stamp(record: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of record with time and host filled in where missing."""
     rec = dict(record)
     rec.setdefault("time", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     rec.setdefault("host", socket.gethostname())
+    return rec
+
+
+def append_test_record(base_directory: str, record: Dict[str, Any]) -> str:
+    """Append one record, stamped, to the log in base_directory; returns the
+    log's path. Stamp the record first (stamp()) to report its time too."""
+    rec = stamp(record)
     path = os.path.join(base_directory, TEST_LOG)
     # One write of one line, opened for append: concurrent writers do not
     # interleave within a line this short.

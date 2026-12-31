@@ -952,7 +952,7 @@ def test_tool_defaults_to_condor(tmp_path: Path):
     assert result["mode"] == "condor"          # the default, not passed in
     assert result["submitted"] is False        # but nothing fires unsolicited
     assert result["container_os"] == "EL8"
-    assert result["seeds"][:3] == [1000, 1001, 1002]
+    assert result["seeds"] == {"first": 1000, "last": 1009}, result["seeds"]
     assert Path(result["written"]["jdl"]).is_file()
     assert Path(result["written"]["wrapper"]).is_file()
     assert os.access(result["written"]["wrapper"], os.X_OK)
