@@ -111,6 +111,26 @@ genproductions tree is the model's default, written before
 0.1 for a gridpack whose tarball had 1000 GeV and 0.5. Reading it is how an
 agent concluded that a correct build was wrong.
 
+Edit a copied card by key, never by value. A run card copied from another
+process in genproductions keeps that process's numbers. Change each line you
+need by its key, and keep masses and couplings out of it: they go in
+`_customizecards.dat`. At LPC (2026-12-30) an agent copied the M-500
+leptoquark run card and ran `sed "s/500/1000/g"` over it. The only 500 in that
+card was inside `25000 = nevents`, which an earlier substitution had already
+replaced, so nothing changed, by luck. A `500 = ptj`, a 500 in another cut, or
+`25000 = nevents` left for the second substitution (it becomes 210000) would
+have changed without a message: GridpackBuildTool checks a run card only for
+placeholders and `mmnl`, and `params_check` reads the param_card. Anchor on
+the key and read the diff:
+
+```bash
+sed -E 's/^[[:space:]]*[^=!]+=[[:space:]]*nevents([[:space:]!]|$)/ 100 = nevents\1/' \
+    original_run_card.dat > cards/<name>/<name>_run_card.dat
+diff original_run_card.dat cards/<name>/<name>_run_card.dat   # only the lines you meant
+```
+
+On that card at LPC this changes line 31 and nothing else.
+
 `GridpackTestEventsTool` makes test events from the tarball before anything
 else uses it: it unpacks it into a fresh `gridpack_tests/<name>_n<N>_s<seed>`,
 runs its `runcmsgrid.sh <N> <seed> <ncpu>` (what `ExternalLHEProducer` runs on
@@ -340,8 +360,9 @@ mkdir -p cards/<process_name>
 $EDITOR cards/<process_name>/<process_name>_proc_card.dat
 # Don't hand-write the run_card: `output <process_name>` in an interactive
 # MG5 session writes a fully-populated, process-appropriate default to
-# Cards/run_card.dat — copy that in and edit only the knobs you need
-# (nevents, iseed, ebeam1/2, cuts). NLO and LO run cards have different keys.
+# Cards/run_card.dat — copy that in and edit only the knobs you need, each by
+# its key, then diff (nevents, iseed, ebeam1/2, cuts). NLO and LO run cards
+# have different keys.
 cp path/to/interactive/output/Cards/run_card.dat \
    cards/<process_name>/<process_name>_run_card.dat
 

@@ -343,6 +343,16 @@ The chain, for X X~ → (l j)(l j) (e.g. a leptoquark pair):
 6. Truth: `CalculateInvariantMassTool(input_file=gen.jsonl, pdgids=[X],
    particle_indices=[-1], reference_mass=...)`, whose `summary` is computed
    the same way.
+7. `RecastLinterTool`, if you run it, takes paths relative to the tool
+   server's base directory, which is on LPC when the tools are served from
+   there, not the directory you write plots in. Its `histogram_path` is read
+   only as a HEPData-style YAML/JSON with `dependent_variables`:
+   `NormalizedHistogramTool`'s output and a summary JSON of your own have
+   none, so leave `histogram_path` out rather than pass one. Report every
+   `warn` in its `checks`. In the 2026-12-30 run, `histogram_path=
+   "plots/summary.json"`, a laptop file, gave `histogram 'plots/summary.json'
+   not found; cannot check normalization.`, and the final report did not
+   mention it.
 
 Quiet failures seen at LPC (2026-12-25, 1 TeV S1 → e u, 10 000 events):
 
