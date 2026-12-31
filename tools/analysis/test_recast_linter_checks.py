@@ -78,6 +78,37 @@ def test_no_madgraph_manifest_no_genwarn_check():
     assert "generation_warnings" not in _checks(out)
 
 
+def test_reads_normalized_histogram_output():
+    """NormalizedHistogramTool's own output_path JSON is read (normalized_counts);
+    before 2026-12-30 it gave "could not parse" and normalization went unchecked."""
+    from tools.analysis.histogram import NormalizedHistogramTool
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "ev.jsonl"), "w") as fh:
+        for pt in (120.0, 130.0, 950.0, 400.0):
+            fh.write(json.dumps({"data": {"electrons": [
+                {"pt": pt, "eta": 0.0, "phi": 0.0, "m": 0.0,
+                 "px": pt, "py": 0.0, "pz": 0.0, "E": pt}]}}) + "\n")
+    h = json.loads(NormalizedHistogramTool(base_directory=d).execute(
+        input_files=["ev.jsonl"], object="electrons", variable="pt", index=0,
+        bins=10, range_min=0.0, range_max=1000.0, cross_section_pb=0.003787425,
+        luminosity_fb=1.0, n_generated=4, output_path="plots/ele_pt.json"))
+    assert h["status"] == "ok" and h["output_path"] == "plots/ele_pt.json", h
+    common = dict(histogram_path="plots/ele_pt.json", n_generated=4,
+                  luminosity_fb=1.0, raw_selected_total=4, base_directory=d)
+    c = _checks(RecastLinterTool(cross_section_pb=0.003787425, **common)._run())
+    assert c["normalization_applied"]["status"] == "pass", c
+    assert c["normalization_consistency"]["status"] == "pass", c
+    # the linter told a cross section 1000x the histogram's: flagged
+    c = _checks(RecastLinterTool(cross_section_pb=3.787425, **common)._run())
+    assert c["normalization_consistency"]["status"] == "fail", c
+    # a summary JSON without either format is still not a histogram
+    json.dump({"median": 976.4}, open(os.path.join(d, "plots", "summary.json"), "w"))
+    c = _checks(RecastLinterTool(**dict(common, histogram_path="plots/summary.json",
+                                        cross_section_pb=0.003787425))._run())
+    assert c["normalization_applied"]["status"] == "warn", c
+    assert "normalized_counts" in c["normalization_applied"]["message"], c
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

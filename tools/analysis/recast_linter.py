@@ -66,7 +66,8 @@ def _load_histogram_values(path: str) -> Optional[List[Optional[float]]]:
 
     Avoids a hard YAML dependency: tries json, then a permissive YAML
     load if PyYAML is importable. Returns the first dependent-variable
-    series' values, or None if nothing histogram-shaped is found.
+    series' values, or NormalizedHistogramTool's normalized_counts, or None
+    if nothing histogram-shaped is found.
     """
     try:
         with open(path, "r") as f:
@@ -86,6 +87,17 @@ def _load_histogram_values(path: str) -> Optional[List[Optional[float]]]:
             return None
 
     for doc in docs:
+        # NormalizedHistogramTool's output (schema histogram-1.0). Before
+        # 2026-12-30 only HEPData-style files were read, so the toolkit's own
+        # histogram gave "could not parse" and normalization went unchecked.
+        if isinstance(doc, dict) and isinstance(doc.get("normalized_counts"), list):
+            values = []
+            for raw in doc["normalized_counts"]:
+                try:
+                    values.append(float(raw))
+                except (TypeError, ValueError):
+                    values.append(None)
+            return values
         if not isinstance(doc, dict) or "dependent_variables" not in doc:
             continue
         deps = doc.get("dependent_variables") or []
@@ -140,7 +152,8 @@ class RecastLinterTool(BaseTool):
 
     Inputs (all sandbox-relative, all optional):
       - reco_events_path: the reco/Delphes JSONL the observables were built from.
-      - histogram_path: the results histogram YAML/JSON.
+      - histogram_path: the results histogram: HEPData-style YAML/JSON
+        (dependent_variables) or NormalizedHistogramTool's output_path JSON.
       - cross_section_pb / n_generated / luminosity_fb: normalization inputs;
         if all present, the implied per-event weight is reported.
 
@@ -157,7 +170,8 @@ class RecastLinterTool(BaseTool):
     )
     histogram_path: Optional[str] = RuntimeField(
         default=None,
-        description="Sandbox-relative path to the results histogram YAML/JSON",
+        description="Sandbox-relative path to the results histogram: HEPData-style "
+        "YAML/JSON (dependent_variables) or NormalizedHistogramTool's output_path JSON",
     )
     cross_section_pb: Optional[float] = RuntimeField(
         default=None, description="Process cross section in pb (for the implied per-event weight)"
@@ -249,7 +263,8 @@ class RecastLinterTool(BaseTool):
         elif values is None:
             add("normalization_applied", "warn",
                 f"could not parse a histogram out of '{self.histogram_path}'; "
-                "ensure it has a dependent_variables series.")
+                "pass a HEPData-style file with a dependent_variables series or "
+                "NormalizedHistogramTool's output_path JSON (normalized_counts).")
         else:
             nonnull = [v for v in values if v is not None]
             if not nonnull:
